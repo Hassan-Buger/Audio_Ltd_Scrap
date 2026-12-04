@@ -72,8 +72,8 @@ def extract_product_links_from_category(html: str, base_url: str) -> List[str]:
     return sorted(list(links))
 
 
-def push_snapshot_to_api(api_url: str, api_key: str, product_url: str, html_content: str) -> bool:
-    """Send product HTML snapshot to Railway API."""
+def push_snapshot_to_api(api_url: str, api_key: str, product_url: str, html_content: str) -> List[str]:
+    """Send product HTML snapshot to Railway API and return extracted image URLs."""
     endpoint = f"{api_url.rstrip('/')}/api/v1/scraping/snapshot-and-scrape"
     headers = {
         "X-API-Key": api_key,
@@ -90,25 +90,58 @@ def push_snapshot_to_api(api_url: str, api_key: str, product_url: str, html_cont
             if resp.status_code == 200:
                 data = resp.json().get("data", {})
                 prod = data.get("product", {})
+                imgs = prod.get("images") or []
                 print(f"  [SUCCESS] Ingested: {prod.get('title', product_url)} | Specs: {prod.get('specifications_count', 0)} | Images: {prod.get('images_count', 0)}")
-                return True
+                return imgs
             else:
                 print(f"  [ERROR {resp.status_code}] Failed for {product_url}: {resp.text[:150]}")
-                return False
+                return []
     except Exception as e:
         print(f"  [EXCEPTION] {product_url}: {e}")
-        return False
+        return []
+
+
+def upload_product_images(context, api_url: str, api_key: str, image_urls: List[str]) -> int:
+    """Download product images via the active browser context and upload them to /api/v1/media/upload."""
+    uploaded = 0
+    upload_endpoint = f"{api_url.rstrip('/')}/api/v1/media/upload"
+    for img_url in image_urls:
+        if "media/catalog/product/" not in img_url:
+            continue
+        rel_path = img_url.split("media/catalog/product/", 1)[1].lstrip("/")
+        remote_url = f"https://www.audiovideo.lt/media/catalog/product/{rel_path}"
+        try:
+            img_resp = context.request.get(remote_url, timeout=15000)
+            if img_resp.status == 200:
+                img_bytes = img_resp.body()
+                ctype = img_resp.headers.get("content-type", "image/jpeg")
+                if len(img_bytes) > 100 and "text/html" not in ctype:
+                    fname = Path(rel_path).name or "image.jpg"
+                    with httpx.Client(timeout=30.0) as client:
+                        up = client.post(
+                            upload_endpoint,
+                            headers={"X-API-Key": api_key},
+                            data={"target_path": rel_path},
+                            files={"file": (fname, img_bytes, ctype)},
+                        )
+                    if up.status_code == 200:
+                        uploaded += 1
+                    else:
+                        print(f"  [MEDIA WARN {up.status_code}] {rel_path}: {up.text[:100]}")
+        except Exception as e:
+            print(f"  [MEDIA EXCEPTION] {rel_path}: {e}")
+    return uploaded
 
 
 def crawl_with_playwright(product_urls: List[str], api_url: str, api_key: str, output_zip: str = None):
-    """Crawl product URLs using Playwright browser and ingest into Railway API."""
+    """Crawl product URLs using Playwright browser and ingest HTML + real images into Railway API."""
     from playwright.sync_api import sync_playwright
 
     print(f"\nLaunching Playwright browser session for {len(product_urls)} products...")
     zf = zipfile.ZipFile(output_zip, "w", zipfile.ZIP_DEFLATED) if output_zip else None
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=False)  # Headless false helps residential sessions pass Turnstile
+        browser = p.chromium.launch(headless=False)  # Visible browser for operator session
         context = browser.new_context(
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
         )
@@ -118,9 +151,14 @@ def crawl_with_playwright(product_urls: List[str], api_url: str, api_key: str, o
             print(f"[{idx}/{len(product_urls)}] Navigating to {purl}...")
             try:
                 page.goto(purl, wait_until="domcontentloaded", timeout=30000)
-                # Wait briefly for specifications and gallery images to mount
                 time.sleep(1.5)
                 html = page.content()
+
+                # If a human verification gate is shown, let the operator complete it in the visible browser
+                if any(m in html for m in ("Just a moment...", "Luktelėkite...", "challenges.cloudflare.com")):
+                    input("  [ACTION REQUIRED] Complete the browser verification in Chromium, then press Enter to continue...")
+                    time.sleep(1.0)
+                    html = page.content()
 
                 if zf:
                     fname = f"product_{idx}.html"
@@ -128,7 +166,10 @@ def crawl_with_playwright(product_urls: List[str], api_url: str, api_key: str, o
                     print(f"  Saved to archive as {fname}")
 
                 if api_key:
-                    push_snapshot_to_api(api_url, api_key, purl, html)
+                    imgs = push_snapshot_to_api(api_url, api_key, purl, html)
+                    if imgs:
+                        up_count = upload_product_images(context, api_url, api_key, imgs)
+                        print(f"  [MEDIA] Uploaded {up_count}/{len(imgs)} real images to Railway")
             except Exception as e:
                 print(f"  Failed loading {purl}: {e}")
 
