@@ -1,4 +1,5 @@
 """FastAPI application entry point."""
+import logging
 import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, status
@@ -26,8 +27,11 @@ from app.dashboard.routes import router as dashboard_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Initialize database tables on startup
-    init_db()
+    # Initialize database tables on startup without crashing the ASGI server on transient DB boot delays
+    try:
+        init_db()
+    except Exception as exc:
+        logging.getLogger(__name__).error("Database init_db() failed on startup: %s", exc)
     yield
 
 
