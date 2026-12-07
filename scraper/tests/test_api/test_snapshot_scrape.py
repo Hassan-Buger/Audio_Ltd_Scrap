@@ -135,3 +135,30 @@ def test_snapshot_and_scrape_category_listing(client, auth_headers):
     assert data["products"][0]["price"] == 3.00
     assert data["products"][1]["title"] == "STP Black Silver 2mm"
     assert data["products"][1]["price"] == 8.50
+
+
+def test_upload_and_scrape_auto_detects_url(client, auth_headers):
+    html_bytes = b"""<!-- saved from url=(0057)https://www.audiovideo.lt/catalogsearch/result/?q=audison -->
+    <!DOCTYPE html>
+    <html lang="lt">
+    <head><title>Rasta: 'audison'</title></head>
+    <body>
+      <ul class="products-grid">
+        <li class="item">
+          <h2 class="product-name"><a href="https://www.audiovideo.lt/audison-apk-165">Audison APK 165</a></h2>
+          <div class="price-box"><span class="price">189.00 \xe2\x82\xac</span></div>
+        </li>
+      </ul>
+    </body>
+    </html>
+    """
+    resp = client.post(
+        "/api/v1/scraping/upload-and-scrape",
+        headers=auth_headers,
+        files={"file": ("Rasta_audison.html", html_bytes, "text/html")},
+    )
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["url"] == "https://www.audiovideo.lt/catalogsearch/result/?q=audison"
+    assert data["products_found_count"] == 1
+    assert data["products"][0]["title"] == "Audison APK 165"

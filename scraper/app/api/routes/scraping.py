@@ -471,16 +471,42 @@ def snapshot_and_scrape(
         )
 
 
+def _detect_url_from_html(html_content: str, filename: Optional[str] = None) -> str:
+    """Auto-detect the original Audiovideo.lt URL from Chrome 'saved from url' comment, canonical link, or og:url."""
+    import re
+    # 1. Chrome/Edge 'Save Page As' comment: <!-- saved from url=(0058)https://www.audiovideo.lt/... -->
+    m = re.search(r"<!--\s*saved from url=\(\d+\)(https?://[^\s>]+)\s*-->", html_content[:2048], re.IGNORECASE)
+    if m:
+        return m.group(1).strip()
+
+    soup = BeautifulSoup(html_content, "lxml")
+    # 2. <link rel="canonical" href="...">
+    can = soup.find("link", rel=lambda r: r and "canonical" in r)
+    if can and can.get("href") and can["href"].strip().startswith("http"):
+        return can["href"].strip()
+
+    # 3. <meta property="og:url" content="...">
+    og = soup.find("meta", attrs={"property": "og:url"})
+    if og and og.get("content") and og["content"].strip().startswith("http"):
+        return og["content"].strip()
+
+    # 4. Fallback using filename if available
+    if filename:
+        stem = Path(filename).stem.strip().replace(" ", "-")
+        return f"https://www.audiovideo.lt/{stem}"
+    return "https://www.audiovideo.lt/"
+
+
 @router.post(
     "/upload-and-scrape",
     response_model=APIResponse[dict],
     status_code=status.HTTP_200_OK,
     summary="Upload saved HTML file directly and scrape",
-    description="Select and upload a saved .html file directly from your computer with the file browser. Saves snapshot to disk and extracts all products into the database."
+    description="Select and upload a saved .html file directly from your computer with the file browser. Auto-detects the source URL if left blank, saves snapshot to disk, and extracts all products into the database."
 )
 async def upload_and_scrape_file(
     file: UploadFile = File(..., description="Select the saved .html file from your computer"),
-    url: str = Form("https://www.audiovideo.lt/catalogsearch/result/?cat=0&q=bass+habit", description="The original Audiovideo.lt URL"),
+    url: Optional[str] = Form(None, description="Optional original Audiovideo.lt URL (auto-detected from HTML if blank)"),
     force_refresh: bool = Form(True, description="Force re-parsing if snapshot exists"),
     db: Session = Depends(get_db),
     _: str = Depends(verify_api_key)
@@ -488,8 +514,9 @@ async def upload_and_scrape_file(
     """Direct file upload endpoint for browser-saved HTML files."""
     content_bytes = await file.read()
     html_content = content_bytes.decode("utf-8", errors="ignore")
+    resolved_url = url.strip() if (url and url.strip()) else _detect_url_from_html(html_content, file.filename)
     payload = SnapshotAndScrapePayload(
-        url=url,
+        url=resolved_url,
         html_content=html_content,
         force_refresh=force_refresh
     )
@@ -530,11 +557,7 @@ async def batch_upload_html_archive(
             try:
                 html_bytes = zf.read(fname)
                 html_text = html_bytes.decode("utf-8", errors="ignore")
-                
-                # Derive canonical url from HTML <link rel='canonical'> or filename
-                soup_item = BeautifulSoup(html_text, "lxml")
-                can_link = soup_item.find("link", rel=lambda r: r and "canonical" in r)
-                item_url = can_link["href"].strip() if (can_link and can_link.get("href")) else f"https://www.audiovideo.lt/{Path(fname).stem}"
+                item_url = _detect_url_from_html(html_text, fname)
                 
                 payload = SnapshotAndScrapePayload(
                     url=item_url,
