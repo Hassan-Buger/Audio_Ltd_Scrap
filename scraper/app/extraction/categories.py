@@ -156,12 +156,14 @@ def extract_listing_product_items(soup: BeautifulSoup, base_url: str) -> List[Di
             continue
 
         full_url = urljoin(base_url, a["href"].strip())
+        if "nerandate-norimos-prekes" in full_url.lower():
+            continue
         if full_url in seen:
             continue
         seen.add(full_url)
 
         title = clean_text(a.get_text()) or a.get("title") or ""
-        if not title:
+        if not title or "nerandate ko reikia" in title.lower():
             continue
 
         price_el = card.select_one(".price-box .price, .special-price .price, .regular-price .price, .price")

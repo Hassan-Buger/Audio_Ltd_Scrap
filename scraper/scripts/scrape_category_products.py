@@ -28,8 +28,8 @@ DEFAULT_API = os.getenv("API_URL", "https://audioltdscrap-production-540ccae2.up
 DEFAULT_KEY = os.getenv("API_KEY", "")
 
 
-def fetch_incomplete_urls_from_api(api_url: str) -> List[str]:
-    """Fetch all product URLs from the API where is_complete is False."""
+def fetch_incomplete_urls_from_api(api_url: str, api_key: str = "") -> List[str]:
+    """Fetch all real incomplete product URLs from the API and clean up dummy placeholders."""
     urls: List[str] = []
     page = 1
     while True:
@@ -44,10 +44,25 @@ def fetch_incomplete_urls_from_api(api_url: str) -> List[str]:
         if not items:
             break
         for item in items:
-            if not item.get("is_complete"):
-                u = item.get("source_url") or item.get("canonical_url")
-                if u:
-                    urls.append(u)
+            u = item.get("source_url") or item.get("canonical_url") or ""
+            title = item.get("title") or ""
+            # Skip & optionally delete dummy placeholder entries (e.g. nerandate-norimos-prekes)
+            if "nerandate-norimos-prekes" in u.lower() or "nerandate ko reikia" in title.lower():
+                if api_key and item.get("id"):
+                    try:
+                        del_resp = httpx.delete(
+                            f"{api_url.rstrip('/')}/api/v1/products/{item['id']}",
+                            headers={"X-API-Key": api_key},
+                            timeout=15.0,
+                        )
+                        if del_resp.status_code == 200:
+                            print(f"  [CLEANUP] Deleted dummy product ID {item['id']} ({u})")
+                    except Exception as exc:
+                        print(f"  [CLEANUP WARN] Could not delete dummy ID {item['id']}: {exc}")
+                continue
+
+            if not item.get("is_complete") and u:
+                urls.append(u)
         meta = payload.get("meta") or {}
         if page >= (meta.get("total_pages") or 1):
             break
@@ -141,7 +156,13 @@ def crawl_with_playwright(product_urls: List[str], api_url: str, api_key: str, o
     zf = zipfile.ZipFile(output_zip, "w", zipfile.ZIP_DEFLATED) if output_zip else None
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=False)  # Visible browser for operator session
+        try:
+            browser = p.chromium.launch(channel="chrome", headless=False)
+            print("Launched local Google Chrome browser.")
+        except Exception:
+            browser = p.chromium.launch(headless=False)
+            print("Launched Playwright Chromium browser.")
+
         context = browser.new_context(
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
         )
@@ -156,7 +177,7 @@ def crawl_with_playwright(product_urls: List[str], api_url: str, api_key: str, o
 
                 # If a human verification gate is shown, let the operator complete it in the visible browser
                 if any(m in html for m in ("Just a moment...", "Luktelėkite...", "challenges.cloudflare.com")):
-                    input("  [ACTION REQUIRED] Complete the browser verification in Chromium, then press Enter to continue...")
+                    input("  [ACTION REQUIRED] Complete the browser verification in Chrome, then press Enter to continue...")
                     time.sleep(1.0)
                     html = page.content()
 
@@ -170,6 +191,7 @@ def crawl_with_playwright(product_urls: List[str], api_url: str, api_key: str, o
                     if imgs:
                         up_count = upload_product_images(context, api_url, api_key, imgs)
                         print(f"  [MEDIA] Uploaded {up_count}/{len(imgs)} real images to Railway")
+                time.sleep(0.8)
             except Exception as e:
                 print(f"  Failed loading {purl}: {e}")
 
@@ -179,11 +201,20 @@ def crawl_with_playwright(product_urls: List[str], api_url: str, api_key: str, o
         zf.close()
         print(f"\nSaved all product HTML snapshots into archive: {output_zip}")
 
+    try:
+        stats = httpx.get(f"{api_url.rstrip('/')}/api/v1/system/stats", timeout=15.0).json().get("data", {})
+        print("\n=== FINAL RAILWAY STATS ===")
+        print(f"Total products:      {stats.get('total_products')}")
+        print(f"Complete products:   {stats.get('complete_products')}")
+        print(f"Incomplete products: {stats.get('incomplete_products')}")
+    except Exception:
+        pass
+
 
 def main():
     parser = argparse.ArgumentParser(description="Audiovideo.lt Product Detail Ingestion Script")
     parser.add_argument("--category-file", help="Path to local category HTML file to extract product URLs from")
-    parser.add_argument("--from-api", action="store_true", help="Fetch incomplete product URLs directly from the API")
+    parser.add_argument("--from-api", action="store_true", help="Fetch incomplete product URLs directly from the API and clean up dummy products")
     parser.add_argument("--api-url", default=DEFAULT_API, help="Base URL of Railway API")
     parser.add_argument("--api-key", default=DEFAULT_KEY, help="Operator API key")
     parser.add_argument("--zip-output", default="products_batch.zip", help="Zip file to save HTML snapshots into")
@@ -191,7 +222,7 @@ def main():
 
     urls = []
     if args.from_api:
-        urls = fetch_incomplete_urls_from_api(args.api_url)
+        urls = fetch_incomplete_urls_from_api(args.api_url, args.api_key)
         print(f"Fetched {len(urls)} incomplete product URLs from {args.api_url}")
     elif args.category_file:
         p = Path(args.category_file)

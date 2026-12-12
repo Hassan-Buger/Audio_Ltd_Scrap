@@ -362,7 +362,7 @@ def snapshot_and_scrape(
                     "description": prod.description,
                     "canonical_url": prod.canonical_url,
                     "images_count": len(prod.images) if prod.images else 0,
-                    "images": prod.images[:5] if prod.images else [],
+                    "images": prod.images if prod.images else [],
                     "specifications_count": len(prod.specifications),
                     "specifications": [
                         {"label": s.label, "value": s.value, "unit": s.unit}
