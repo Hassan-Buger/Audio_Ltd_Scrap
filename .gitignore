@@ -43,3 +43,4 @@ scraper/data/incoming_*.html
 .DS_Store
 Thumbs.db
 desktop.ini
+.chrome_profile/

@@ -143,30 +143,80 @@ def upload_product_images(context, api_url: str, api_key: str, image_urls: List[
                         uploaded += 1
                     else:
                         print(f"  [MEDIA WARN {up.status_code}] {rel_path}: {up.text[:100]}")
+            else:
+                print(f"  [MEDIA BLOCKED {img_resp.status}] {rel_path}")
         except Exception as e:
             print(f"  [MEDIA EXCEPTION] {rel_path}: {e}")
     return uploaded
 
 
+def ingest_local_directory(local_dir: str, api_url: str, api_key: str):
+    """Ingest manually saved .html files (and matching local images) from a folder to Railway."""
+    import re
+    import mimetypes
+
+    root = Path(local_dir)
+    html_files = sorted(list(root.glob("*.html")) + list(root.glob("*.htm")))
+    print(f"Found {len(html_files)} HTML files in {root}")
+    upload_endpoint = f"{api_url.rstrip('/')}/api/v1/media/upload"
+
+    # Build a lookup map of local image files inside *_files/ folders
+    local_images = {}
+    for img_path in root.rglob("*"):
+        if img_path.is_file() and img_path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
+            local_images[img_path.name.lower()] = img_path
+
+    for idx, hf in enumerate(html_files, 1):
+        html = hf.read_text(encoding="utf-8", errors="replace")
+        m = re.search(r"<!--\s*saved from url=\(\d+\)(https?://[^\s>]+)\s*-->", html[:2048], re.IGNORECASE)
+        soup = BeautifulSoup(html, "lxml")
+        can = soup.find("link", rel=lambda r: r and "canonical" in r)
+        purl = (m.group(1).strip() if m else None) or (can["href"].strip() if can and can.get("href") else f"https://www.audiovideo.lt/{hf.stem}")
+        print(f"[{idx}/{len(html_files)}] Uploading {hf.name} -> {purl}")
+        imgs = push_snapshot_to_api(api_url, api_key, purl, html)
+        for img_url in imgs:
+            if "media/catalog/product/" not in img_url:
+                continue
+            rel_path = img_url.split("media/catalog/product/", 1)[1].lstrip("/")
+            local_match = local_images.get(Path(rel_path).name.lower())
+            if local_match and local_match.exists():
+                ctype, _ = mimetypes.guess_type(str(local_match))
+                with httpx.Client(timeout=30.0) as client:
+                    up = client.post(
+                        upload_endpoint,
+                        headers={"X-API-Key": api_key},
+                        data={"target_path": rel_path},
+                        files={"file": (local_match.name, local_match.read_bytes(), ctype or "image/jpeg")},
+                    )
+                if up.status_code == 200:
+                    print(f"  [MEDIA] Uploaded local image {rel_path}")
+
+
 def crawl_with_playwright(product_urls: List[str], api_url: str, api_key: str, output_zip: str = None):
-    """Crawl product URLs using Playwright browser and ingest HTML + real images into Railway API."""
+    """Crawl product URLs using a persistent local Chrome profile and ingest HTML + real images into Railway API."""
     from playwright.sync_api import sync_playwright
 
-    print(f"\nLaunching Playwright browser session for {len(product_urls)} products...")
+    profile_dir = Path(__file__).resolve().parent.parent / ".chrome_profile"
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    print(f"\nLaunching persistent Chrome session ({profile_dir}) for {len(product_urls)} products...")
     zf = zipfile.ZipFile(output_zip, "w", zipfile.ZIP_DEFLATED) if output_zip else None
 
     with sync_playwright() as p:
         try:
-            browser = p.chromium.launch(channel="chrome", headless=False)
-            print("Launched local Google Chrome browser.")
+            context = p.chromium.launch_persistent_context(
+                user_data_dir=str(profile_dir),
+                channel="chrome",
+                headless=False,
+            )
+            print("Launched persistent local Google Chrome browser.")
         except Exception:
-            browser = p.chromium.launch(headless=False)
-            print("Launched Playwright Chromium browser.")
+            context = p.chromium.launch_persistent_context(
+                user_data_dir=str(profile_dir),
+                headless=False,
+            )
+            print("Launched persistent Playwright Chromium browser.")
 
-        context = browser.new_context(
-            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-        )
-        page = context.new_page()
+        page = context.pages[0] if context.pages else context.new_page()
 
         for idx, purl in enumerate(product_urls, 1):
             print(f"[{idx}/{len(product_urls)}] Navigating to {purl}...")
@@ -195,7 +245,7 @@ def crawl_with_playwright(product_urls: List[str], api_url: str, api_key: str, o
             except Exception as e:
                 print(f"  Failed loading {purl}: {e}")
 
-        browser.close()
+        context.close()
 
     if zf:
         zf.close()
@@ -215,10 +265,15 @@ def main():
     parser = argparse.ArgumentParser(description="Audiovideo.lt Product Detail Ingestion Script")
     parser.add_argument("--category-file", help="Path to local category HTML file to extract product URLs from")
     parser.add_argument("--from-api", action="store_true", help="Fetch incomplete product URLs directly from the API and clean up dummy products")
+    parser.add_argument("--local-dir", help="Upload manually saved .html files and local images from a folder")
     parser.add_argument("--api-url", default=DEFAULT_API, help="Base URL of Railway API")
     parser.add_argument("--api-key", default=DEFAULT_KEY, help="Operator API key")
     parser.add_argument("--zip-output", default="products_batch.zip", help="Zip file to save HTML snapshots into")
     args = parser.parse_args()
+
+    if args.local_dir:
+        ingest_local_directory(args.local_dir, args.api_url, args.api_key)
+        return
 
     urls = []
     if args.from_api:
@@ -232,7 +287,7 @@ def main():
             print(f"Extracted {len(urls)} product URLs from {p}")
 
     if not urls:
-        print("No product URLs found. Provide --from-api or --category-file <path_to_saved_category.html>")
+        print("No product URLs found. Provide --from-api, --category-file, or --local-dir")
         return
 
     crawl_with_playwright(urls, args.api_url, args.api_key, args.zip_output)
