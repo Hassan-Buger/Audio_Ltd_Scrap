@@ -169,7 +169,11 @@ class ProductRepository:
             if data.in_stock is not None:
                 prod.in_stock = data.in_stock
 
-            prod.is_complete = data.is_complete
+            prod.is_complete = bool(
+                prod.is_complete
+                or data.is_complete
+                or (prod.title and prod.price is not None and prod.description)
+            )
             prod.updated_at = now
         else:
             is_new = True
