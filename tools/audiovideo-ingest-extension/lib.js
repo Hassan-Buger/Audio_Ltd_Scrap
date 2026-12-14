@@ -144,6 +144,14 @@
     return "";
   }
 
+  function extractModelTokens(text) {
+    if (!text) return [];
+    const tokens = (text.toLowerCase().match(/[a-z0-9]+/g) || []);
+    // Model identifiers contain both letters and digits (e.g., e28dsp, p84dsp, se200m),
+    // excluding pure unit/spec tokens like 10hz, 23khz, 1db, 4ohm, 2mm, 100w.
+    return tokens.filter((t) => /^(?=.*[a-z])(?=.*\d)[a-z0-9]{3,}$/.test(t) && !/^\d+(hz|khz|db|w|rms|max|mm|cm|m|v|a|ohm|ohms)$/.test(t));
+  }
+
   function hasTitleTokenOverlap(queuedTitle, loadedTitle) {
     if (!queuedTitle || !loadedTitle) return true;
     const stop = new Set(["ir", "su", "be", "ar", "už", "jei", "nemokamas", "pristatymas", "audiovideo", "lt", "kaina", "vnt", "lapas", "eur"]);
@@ -152,6 +160,11 @@
     const qTokens = new Set(tokenize(queuedTitle));
     const lTokens = tokenize(loadedTitle);
     if (qTokens.size === 0 || lTokens.length === 0) return true;
+    const qModelIds = extractModelTokens(queuedTitle);
+    const lLower = loadedTitle.toLowerCase();
+    if (qModelIds.length > 0 && !qModelIds.every((m) => lLower.includes(m))) {
+      return false;
+    }
     // Check numeric/model tokens specifically: e.g. 2mm vs 1.5mm or 10 vs 20
     const qModels = [...qTokens].filter((t) => /\d/.test(t));
     const lSet = new Set(lTokens);
@@ -172,6 +185,7 @@
 
   function pickSearchResultUrl(searchHtml, queuedTitle) {
     if (!searchHtml || !queuedTitle) return null;
+    const qModelIds = extractModelTokens(queuedTitle);
     const candidates = [];
     const re = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
     let m;
@@ -183,9 +197,13 @@
       if (!/^https?:\/\/(www\.)?audiovideo\.lt\//i.test(href)) continue;
       const slugText = href.split("?")[0].split("/").pop().replace(/-/g, " ");
       const combined = `${text} ${slugText}`.trim();
-      if (hasTitleTokenOverlap(queuedTitle, combined)) {
-        candidates.push({ href, score: text.length > 0 ? 2 : 1 });
+      const combinedLower = combined.toLowerCase();
+      if (qModelIds.length > 0) {
+        if (!qModelIds.every((id) => combinedLower.includes(id))) continue;
+      } else if (!hasTitleTokenOverlap(queuedTitle, combined)) {
+        continue;
       }
+      candidates.push({ href, score: text.length > 0 ? 2 : 1 });
     }
     if (candidates.length === 0) return null;
     candidates.sort((a, b) => b.score - a.score);
@@ -275,6 +293,7 @@
     isValidImageBytes,
     dedupeImageUrls,
     extractTitleFromHtml,
+    extractModelTokens,
     hasTitleTokenOverlap,
     parseTargetIds,
     pickSearchResultUrl,

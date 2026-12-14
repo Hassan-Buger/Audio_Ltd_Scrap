@@ -340,26 +340,35 @@ async function runQueueLoop(queue, apiKey, limit) {
           return;
         }
         const matchedUrl = AudiovideoLib.pickSearchResultUrl(searchCap.html, qItem.title);
-        if (matchedUrl) {
-          await updateStatus({ lastMessage: `Found via search: ${matchedUrl}` });
+        if (!matchedUrl) {
+          completedAttempts++;
+          await recordProgress(
+            url,
+            "search-no-exact-match",
+            `No search result matched exact model token for "${qItem.title.slice(0, 60)}"`,
+            { searchUrl, queuedId: qItem.id }
+          );
           await randomHumanDelay();
-          const matchCap = await navigateAndCapture(tabId, matchedUrl);
-          if (matchCap.transientError) {
-            await recordProgress(url, "transient-error", matchCap.transientError, { retries: matchCap.retries });
-            continue;
-          }
-          html = matchCap.html;
-          effectiveUrl = matchedUrl;
-          if (AudiovideoLib.isChallengeHtml(html)) {
-            await recordProgress(url, "challenge-paused", "Cloudflare verification on search result");
-            await updateStatus({
-              running: false,
-              paused: true,
-              pausedForChallenge: true,
-              lastMessage: "Cloudflare verification shown in tab. Complete it, then click Resume."
-            });
-            return;
-          }
+          continue;
+        }
+        await updateStatus({ lastMessage: `Found via search: ${matchedUrl}` });
+        await randomHumanDelay();
+        const matchCap = await navigateAndCapture(tabId, matchedUrl);
+        if (matchCap.transientError) {
+          await recordProgress(url, "transient-error", matchCap.transientError, { retries: matchCap.retries });
+          continue;
+        }
+        html = matchCap.html;
+        effectiveUrl = matchedUrl;
+        if (AudiovideoLib.isChallengeHtml(html)) {
+          await recordProgress(url, "challenge-paused", "Cloudflare verification on search result");
+          await updateStatus({
+            running: false,
+            paused: true,
+            pausedForChallenge: true,
+            lastMessage: "Cloudflare verification shown in tab. Complete it, then click Resume."
+          });
+          return;
         }
       }
 

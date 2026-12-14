@@ -133,3 +133,14 @@ test("pickSearchResultUrl finds matching product URL from catalogsearch HTML", (
     "https://www.audiovideo.lt/bass-habit-elite-e28dsp-procesorius"
   );
 });
+
+test("pickSearchResultUrl rejects fuzzy Bass Habit matches without exact model token E28DSP", () => {
+  const fuzzyHtml = `
+    <a href="https://www.audiovideo.lt/bass-habit-spl-elite-se200m">Bass Habit SPL Elite SE200M</a>
+    <a href="https://www.audiovideo.lt/bass-habit-play-spl84">Bass Habit Play SPL84</a>
+    <a href="https://www.audiovideo.lt/t-a-solitaire-t-headphones">T+A Solitaire T 1dB</a>
+  `;
+  const title = "Bass Habit Elite E28DSP procesorius, Dažnių juosta 10Hz-23kHz @ -1dB | Nemokamas Pristatymas";
+  assert.equal(lib.pickSearchResultUrl(fuzzyHtml, title), null);
+  assert.equal(lib.hasTitleTokenOverlap(title, "Bass Habit SPL Elite SE200M"), false);
+});
