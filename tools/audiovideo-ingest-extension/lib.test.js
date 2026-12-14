@@ -50,8 +50,8 @@ test("buildQueue includes extras with product_id, skips completed/dummy, and res
 
   const q = lib.buildQueue(apiProducts, extras, progress, 3, true);
   assert.deepEqual(q, [
-    { id: 2, url: "https://www.audiovideo.lt/boom-10" },
-    { id: 4, url: "https://www.audiovideo.lt/item-4" }
+    { id: 2, url: "https://www.audiovideo.lt/boom-10", title: "" },
+    { id: 4, url: "https://www.audiovideo.lt/item-4", title: "Item 4" }
   ]);
 });
 
@@ -71,4 +71,36 @@ test("retryTabOp retries transient tab-edit error and succeeds", async () => {
   assert.equal(res.ok, true);
   assert.equal(res.value, "ok");
   assert.equal(res.retries, 2);
+});
+
+test("dedupeImageUrls prefers full-size over thumbnail variants and caps at maxCount", () => {
+  const urls = [
+    "https://www.audiovideo.lt/media/catalog/product/cache/1/small_image/150x150/abc/p/img1.jpg",
+    "https://www.audiovideo.lt/media/catalog/product/p/img1.jpg",
+    "https://www.audiovideo.lt/media/catalog/product/p/img2.jpg",
+    "https://www.audiovideo.lt/media/catalog/product/p/img3.jpg"
+  ];
+  const deduped = lib.dedupeImageUrls(urls, 6);
+  assert.deepEqual(deduped, [
+    "https://www.audiovideo.lt/media/catalog/product/p/img1.jpg",
+    "https://www.audiovideo.lt/media/catalog/product/p/img2.jpg",
+    "https://www.audiovideo.lt/media/catalog/product/p/img3.jpg"
+  ]);
+});
+
+test("hasTitleTokenOverlap flags 2mm vs 1.5mm mismatch", () => {
+  assert.equal(
+    lib.hasTitleTokenOverlap(
+      "Noise Protection PROFI Vibrofiltr 2mm 50x35cm",
+      "Noise Protection PROFI Vibrofiltr 1.5mm 50x70cm"
+    ),
+    false
+  );
+  assert.equal(
+    lib.hasTitleTokenOverlap(
+      "BOOM 10 akustinis porolonas žemų dažnių dežės vidui",
+      "BOOM 10 akustinis porolonas"
+    ),
+    true
+  );
 });

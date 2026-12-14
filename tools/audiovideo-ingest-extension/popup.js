@@ -23,14 +23,26 @@ function render() {
       `Status: ${st.lastMessage || "Idle"}\nProgress: ${st.processed || 0} / ${st.total || 0}`;
 
     const prog = res.progressMap || {};
-    const counts = { success: 0, "404": 0, "challenge-paused": 0, "snapshot-failed": 0, "image-failed": 0 };
+    const counts = { success: 0, "404": 0, "title-mismatch": 0, "challenge-paused": 0, "snapshot-failed": 0, "image-failed": 0 };
     for (const entry of Object.values(prog)) {
       if (counts[entry.status] !== undefined) counts[entry.status]++;
     }
     document.getElementById("countsBox").textContent =
-      `success: ${counts.success} | 404: ${counts["404"]} | challenge-paused: ${counts["challenge-paused"]} | snapshot-failed: ${counts["snapshot-failed"]} | image-failed: ${counts["image-failed"]}`;
+      `success: ${counts.success} | 404: ${counts["404"]} | mismatch: ${counts["title-mismatch"]} | challenge: ${counts["challenge-paused"]} | snap-fail: ${counts["snapshot-failed"]} | img-fail: ${counts["image-failed"]}`;
   });
 }
+
+document.getElementById("exportBtn").addEventListener("click", () => {
+  chrome.storage.local.get(["runtimeState", "progressMap"], (res) => {
+    const blob = new Blob([JSON.stringify(res, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "audiovideo-ingest-progress.json";
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+});
 
 document.getElementById("startBtn").addEventListener("click", () => {
   chrome.runtime.sendMessage({ type: "START", ...getConfig() }, render);

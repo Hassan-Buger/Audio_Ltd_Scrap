@@ -4,10 +4,12 @@ const RAILWAY_BASE = "https://audioltdscrap-production-540ccae2.up.railway.app";
 const EXTRA_BOOM_ITEMS = [
   {
     id: 2,
+    title: "BOOM 10 akustinis porolonas",
     url: "https://www.audiovideo.lt/automobiliu-garso-aparatura/garso-izoliacija/boom-10-akustinis-porolonas-zemu-dazniu-dezes-vidui"
   },
   {
     id: 5,
+    title: "BOOM 10L lipnus akustinis porolonas",
     url: "https://www.audiovideo.lt/automobiliu-garso-aparatura/garso-izoliacija/boom-20l-lipnus-akustinis-porolonas-zemu-dazniu-dezes-vidui"
   }
 ];
@@ -116,53 +118,48 @@ async function fetchImageBytesInTab(tabId, remoteUrl) {
             return btoa(binary);
           };
 
-          // 1. Direct same-origin page fetch with credentials & explicit page referer
-          try {
-            const resp = await fetch(imgUrl, {
-              credentials: "include",
-              referrer: window.location.href,
-              referrerPolicy: "strict-origin-when-cross-origin"
-            });
-            if (resp.ok) {
-              const ctype = resp.headers.get("content-type") || "image/jpeg";
-              const buf = await resp.arrayBuffer();
-              const bytes = new Uint8Array(buf);
-              return { ok: true, method: "fetch", status: resp.status, ctype, b64: toB64(bytes) };
-            }
-          } catch {
-            // Fall through to <img> element load
-          }
-
-          // 2. Fallback: load via same-origin Image() (sends Sec-Fetch-Dest: image) + canvas export
+          // Same-origin <img> load (NO crossOrigin attribute -> Sec-Fetch-Dest: image, Sec-Fetch-Mode: no-cors, untainted canvas)
           try {
             const loaded = await new Promise((resolve, reject) => {
               const img = new Image();
-              img.crossOrigin = "use-credentials";
-              img.referrerPolicy = "strict-origin-when-cross-origin";
               img.onload = () => resolve(img);
-              img.onerror = () => reject(new Error("Image load failed (403 or missing)"));
+              img.onerror = () => reject(new Error(`img.onerror loading ${imgUrl}`));
               img.src = imgUrl;
             });
+            const nw = loaded.naturalWidth || loaded.width || 0;
+            const nh = loaded.naturalHeight || loaded.height || 0;
+            if (!nw || !nh) {
+              return { ok: false, method: "img-canvas", error: "Image loaded with 0x0 dimensions" };
+            }
             const canvas = document.createElement("canvas");
-            canvas.width = loaded.naturalWidth || loaded.width;
-            canvas.height = loaded.naturalHeight || loaded.height;
+            canvas.width = nw;
+            canvas.height = nh;
             const ctx = canvas.getContext("2d");
             ctx.drawImage(loaded, 0, 0);
-            const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.95));
-            if (!blob) return { ok: false, status: 403, error: "canvas toBlob returned null" };
+            const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+            if (!blob) {
+              return { ok: false, method: "img-canvas", naturalSize: `${nw}x${nh}`, error: "canvas.toBlob returned null" };
+            }
             const bytes = new Uint8Array(await blob.arrayBuffer());
-            return { ok: true, method: "img-canvas", status: 200, ctype: "image/jpeg", b64: toB64(bytes) };
+            return {
+              ok: true,
+              method: "img-canvas",
+              naturalSize: `${nw}x${nh}`,
+              blobBytes: bytes.length,
+              ctype: "image/jpeg",
+              b64: toB64(bytes)
+            };
           } catch (e) {
-            return { ok: false, status: 403, error: String(e) };
+            return { ok: false, method: "img-canvas", error: String(e) };
           }
         }
       }),
     2,
     800
   );
-  if (!execRes.ok) return { ok: false, error: execRes.error };
+  if (!execRes.ok) return { ok: false, method: "img-canvas", error: execRes.error };
   const results = execRes.value;
-  return results && results[0] ? results[0].result : { ok: false, error: "executeScript failed" };
+  return results && results[0] ? results[0].result : { ok: false, method: "img-canvas", error: "executeScript failed" };
 }
 
 function base64ToUint8Array(b64) {
@@ -279,8 +276,27 @@ async function runQueueLoop(queue, apiKey, limit) {
       continue;
     }
 
+    // Title-mismatch guard (skip ID 5 which is known store-swapped boom-20l slug)
+    const loadedTitle = AudiovideoLib.extractTitleFromHtml(html);
+    if (qItem.id !== 5 && !AudiovideoLib.hasTitleTokenOverlap(qItem.title, loadedTitle)) {
+      completedAttempts++;
+      await recordProgress(
+        url,
+        "title-mismatch",
+        `Queued "${qItem.title.slice(0, 60)}" vs Loaded "${loadedTitle.slice(0, 60)}"`,
+        { queuedId: qItem.id, effectiveUrl, loadedTitle }
+      );
+      await updateStatus({
+        processed: completedAttempts,
+        lastMessage: `Flagged title-mismatch for ID ${qItem.id}: ${loadedTitle.slice(0, 50)}`
+      });
+      await randomHumanDelay();
+      continue;
+    }
+
     // POST captured HTML to Railway with explicit product_id
     let snapshotData;
+    let snapStatus = 0;
     try {
       const snapResp = await fetch(`${RAILWAY_BASE}/api/v1/scraping/snapshot-and-scrape`, {
         method: "POST",
@@ -295,41 +311,58 @@ async function runQueueLoop(queue, apiKey, limit) {
           product_id: qItem.id || undefined
         })
       });
+      snapStatus = snapResp.status;
       if (!snapResp.ok) {
         completedAttempts++;
         const errTxt = await snapResp.text();
-        await recordProgress(url, "snapshot-failed", `HTTP ${snapResp.status}: ${errTxt.slice(0, 120)}`);
+        await recordProgress(url, "snapshot-failed", `HTTP ${snapStatus}: ${errTxt.slice(0, 120)}`, { httpStatus: snapStatus });
         await randomHumanDelay();
         continue;
       }
       snapshotData = await snapResp.json();
     } catch (e) {
       completedAttempts++;
-      await recordProgress(url, "snapshot-failed", String(e));
+      await recordProgress(url, "snapshot-failed", String(e), { httpStatus: snapStatus });
       await randomHumanDelay();
       continue;
     }
 
-    const product = (snapshotData && snapshotData.data && snapshotData.data.product) || {};
-    const images = product.images || [];
+    const snapInfo = (snapshotData && snapshotData.data) || {};
+    const product = snapInfo.product || {};
+    const returnedId = product.id ?? qItem.id ?? null;
+    const isNewProduct = Boolean(snapInfo.is_new_product);
+    const specificationsCount = product.specifications_count ?? (product.specifications ? product.specifications.length : 0);
+    const descriptionLength = (product.description || "").length;
+
+    const rawImages = product.images || [];
+    const images = AudiovideoLib.dedupeImageUrls(rawImages, 6);
     let uploadedImages = 0;
     let attemptedImages = 0;
-    const imageErrors = [];
+    const imageLogs = [];
 
     for (const imgUrl of images) {
-      if (!imgUrl.includes("media/catalog/product/")) continue;
       attemptedImages++;
       const relPath = imgUrl.split("media/catalog/product/")[1].replace(/^\/+/, "");
       const remoteImgUrl = `https://www.audiovideo.lt/media/catalog/product/${relPath}`;
 
       const fetched = await fetchImageBytesInTab(tabId, remoteImgUrl);
       if (!fetched || !fetched.ok || !fetched.b64) {
-        imageErrors.push(`${relPath}: ${fetched && fetched.error ? fetched.error : `HTTP ${fetched && fetched.status}`}`);
+        imageLogs.push({
+          relPath,
+          method: (fetched && fetched.method) || "img-canvas",
+          error: (fetched && fetched.error) || "fetch failed"
+        });
         continue;
       }
       const bytes = base64ToUint8Array(fetched.b64);
       if (!AudiovideoLib.isValidImageBytes(bytes, fetched.ctype)) {
-        imageErrors.push(`${relPath}: invalid image bytes`);
+        imageLogs.push({
+          relPath,
+          method: fetched.method,
+          naturalSize: fetched.naturalSize || "",
+          blobBytes: bytes.length,
+          error: "invalid magic bytes"
+        });
         continue;
       }
 
@@ -344,32 +377,47 @@ async function runQueueLoop(queue, apiKey, limit) {
           headers: { "X-API-Key": apiKey },
           body: form
         });
-        if (upResp.ok && (await verifyRailwayMedia(relPath))) {
+        const verified = upResp.ok ? await verifyRailwayMedia(relPath) : false;
+        imageLogs.push({
+          relPath,
+          method: fetched.method,
+          naturalSize: fetched.naturalSize || "",
+          blobBytes: fetched.blobBytes || bytes.length,
+          uploadStatus: upResp.status,
+          verified
+        });
+        if (verified) {
           uploadedImages++;
-        } else {
-          imageErrors.push(`${relPath}: upload/verify failed (${upResp.status})`);
         }
       } catch (e) {
-        imageErrors.push(`${relPath}: ${String(e)}`);
+        imageLogs.push({
+          relPath,
+          method: fetched.method,
+          naturalSize: fetched.naturalSize || "",
+          blobBytes: fetched.blobBytes || bytes.length,
+          error: String(e)
+        });
       }
     }
 
     completedAttempts++;
-    if (attemptedImages > 0 && uploadedImages === 0) {
-      await recordProgress(
-        url,
-        "image-failed",
-        `Snapshot saved (ID ${product.id}) but 0/${attemptedImages} images verified`,
-        { imageErrors: imageErrors.slice(0, 5), retries: cap.retries }
-      );
-    } else {
-      await recordProgress(
-        url,
-        "success",
-        `ID ${product.id} | specs=${product.specifications_count || 0} | imgs=${uploadedImages}/${attemptedImages}`,
-        { imageErrors: imageErrors.slice(0, 5), retries: cap.retries }
-      );
-    }
+    const statusLabel = attemptedImages > 0 && uploadedImages === 0 ? "image-failed" : "success";
+    await recordProgress(
+      url,
+      statusLabel,
+      `ID ${returnedId} (new=${isNewProduct}) | desc=${descriptionLength} | specs=${specificationsCount} | imgs=${uploadedImages}/${attemptedImages}`,
+      {
+        httpStatus: snapStatus,
+        returnedId,
+        isNewProduct,
+        specificationsCount,
+        descriptionLength,
+        uploadedImages,
+        attemptedImages,
+        imageLogs,
+        retries: cap.retries
+      }
+    );
 
     await updateStatus({
       processed: completedAttempts,

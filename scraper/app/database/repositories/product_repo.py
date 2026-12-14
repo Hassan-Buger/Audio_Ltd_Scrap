@@ -148,7 +148,7 @@ class ProductRepository:
             if data.description:
                 if not prod.description or len(data.description) > len(prod.description or ""):
                     prod.description = data.description
-            if data.images and not prod.images:
+            if data.images and (not prod.images or len(data.images) > len(prod.images or [])):
                 prod.images = data.images
 
             # Check price change for history

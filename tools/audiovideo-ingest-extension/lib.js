@@ -98,6 +98,55 @@
     return isJpeg || isPng || isWebp;
   }
 
+  function dedupeImageUrls(urls, maxCount = 6) {
+    // Prefer full-size or largest variant when multiple cache/thumbnail paths share the same filename
+    const byName = new Map();
+    for (const u of urls || []) {
+      if (!u || !u.includes("media/catalog/product/")) continue;
+      const clean = u.split("?")[0];
+      const fname = clean.split("/").pop().toLowerCase();
+      if (!fname) continue;
+      const isThumb = /\/\d{2,3}x\d{2,3}\/|small_image|thumbnail/i.test(clean);
+      const existing = byName.get(fname);
+      if (!existing || (existing.isThumb && !isThumb)) {
+        byName.set(fname, { url: u, isThumb });
+      }
+    }
+    return Array.from(byName.values())
+      .map((x) => x.url)
+      .slice(0, maxCount);
+  }
+
+  function extractTitleFromHtml(html) {
+    if (!html) return "";
+    const h1Match = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+    if (h1Match) {
+      return h1Match[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    }
+    const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    if (titleMatch) {
+      return titleMatch[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    }
+    return "";
+  }
+
+  function hasTitleTokenOverlap(queuedTitle, loadedTitle) {
+    if (!queuedTitle || !loadedTitle) return true;
+    const stop = new Set(["ir", "su", "be", "ar", "už", "jei", "nemokamas", "pristatymas", "audiovideo", "lt", "kaina", "vnt", "lapas", "eur"]);
+    const tokenize = (s) =>
+      (s.toLowerCase().match(/[a-z0-9ąčęėįšųūž]{2,}/g) || []).filter((t) => !stop.has(t));
+    const qTokens = new Set(tokenize(queuedTitle));
+    const lTokens = tokenize(loadedTitle);
+    if (qTokens.size === 0 || lTokens.length === 0) return true;
+    // Check numeric/model tokens specifically: e.g. 2mm vs 1.5mm or 10 vs 20
+    const qModels = [...qTokens].filter((t) => /\d/.test(t));
+    const lSet = new Set(lTokens);
+    const overlap = lTokens.filter((t) => qTokens.has(t));
+    if (overlap.length === 0) return false;
+    if (qModels.length > 0 && !qModels.some((m) => lSet.has(m))) return false;
+    return true;
+  }
+
   function buildQueue(apiProducts, extraItems, progressMap, limit, forceExtra) {
     const queue = [];
     const seenUrls = new Set();
@@ -105,7 +154,7 @@
     const extraById = new Map();
     const extraByUrl = new Set();
     for (const ex of extraItems || []) {
-      const item = typeof ex === "string" ? { id: null, url: ex } : ex;
+      const item = typeof ex === "string" ? { id: null, url: ex, title: "" } : ex;
       if (!item || !item.url) continue;
       if (item.id) extraById.set(item.id, item);
       extraByUrl.add(item.url);
@@ -114,12 +163,12 @@
 
     // Add extra items first (e.g. BOOM 10 ID 2 and BOOM 10L ID 5)
     for (const ex of extraItems || []) {
-      const item = typeof ex === "string" ? { id: null, url: ex } : ex;
+      const item = typeof ex === "string" ? { id: null, url: ex, title: "" } : ex;
       if (!item || !item.url || seenUrls.has(item.url)) continue;
       if (!forceExtra && prog[item.url] && prog[item.url].status === "success") continue;
       seenUrls.add(item.url);
       if (item.id) seenIds.add(item.id);
-      queue.push({ id: item.id || null, url: item.url });
+      queue.push({ id: item.id || null, url: item.url, title: item.title || "" });
     }
 
     for (const item of apiProducts || []) {
@@ -139,7 +188,7 @@
       if (!seenUrls.has(u)) {
         seenUrls.add(u);
         if (item.id) seenIds.add(item.id);
-        queue.push({ id: item.id || null, url: u });
+        queue.push({ id: item.id || null, url: u, title: item.title || "" });
       }
     }
 
@@ -173,6 +222,9 @@
     hasProductMarkers,
     getRootSlugUrl,
     isValidImageBytes,
+    dedupeImageUrls,
+    extractTitleFromHtml,
+    hasTitleTokenOverlap,
     buildQueue,
     retryTabOp
   };
