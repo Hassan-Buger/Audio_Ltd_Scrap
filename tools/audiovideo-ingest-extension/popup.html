@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Audiovideo.lt Ingest</title>
+  <style>
+    body { font-family: system-ui, sans-serif; width: 340px; margin: 14px; background: #0f172a; color: #e2e8f0; }
+    h3 { margin: 0 0 10px; font-size: 15px; }
+    label { display: block; font-size: 12px; color: #94a3b8; margin-top: 8px; }
+    input[type="password"], input[type="number"] {
+      width: 100%; box-sizing: border-box; padding: 6px 8px; margin-top: 4px;
+      background: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 5px;
+    }
+    .row { display: flex; gap: 6px; margin-top: 10px; }
+    button {
+      flex: 1; padding: 7px 8px; border: 0; border-radius: 5px; cursor: pointer;
+      font-weight: 600; font-size: 12px; color: #fff;
+    }
+    #startBtn { background: #2563eb; }
+    #pauseBtn { background: #d97706; }
+    #resumeBtn { background: #059669; }
+    #resetBtn { background: #475569; }
+    .chk { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; }
+    .box { margin-top: 10px; padding: 8px; background: #1e293b; border-radius: 6px; font-size: 12px; line-height: 1.45; }
+    .muted { color: #94a3b8; word-break: break-all; }
+  </style>
+</head>
+<body>
+  <h3>Audiovideo.lt → Railway Ingest</h3>
+  <label>Railway API Key (stored locally only)
+    <input id="apiKey" type="password" placeholder="Paste X-API-Key" />
+  </label>
+  <label>Limit (e.g. 3 for test, 0 = all)
+    <input id="limit" type="number" min="0" value="3" />
+  </label>
+  <label class="chk">
+    <input id="includeExtras" type="checkbox" checked />
+    Include BOOM 10 (ID 2) &amp; BOOM 10L (ID 5) raw reruns
+  </label>
+  <div class="row">
+    <button id="startBtn">Start</button>
+    <button id="pauseBtn">Pause</button>
+    <button id="resumeBtn">Resume</button>
+    <button id="resetBtn">Reset</button>
+  </div>
+  <div class="box" id="statusBox">Loading...</div>
+  <div class="box muted" id="countsBox"></div>
+  <script src="popup.js"></script>
+</body>
+</html>

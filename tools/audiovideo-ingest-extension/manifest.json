@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Audiovideo.lt Product Ingest",
+  "version": "1.0.0",
+  "description": "Safely ingests product detail HTML and real images from Audiovideo.lt into Railway using your normal Chrome session.",
+  "permissions": [
+    "tabs",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://www.audiovideo.lt/*",
+    "https://audioltdscrap-production-540ccae2.up.railway.app/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Audiovideo.lt Product Ingest"
+  }
+}
