@@ -147,3 +147,31 @@ def test_snapshot_dedup_with_product_id_and_numeric_suffix_and_trailing_slash(cl
     )
     assert r_slash.status_code == 201
     assert r_slash.json()["data"]["id"] == orig_id
+
+
+def test_product_page_with_related_products_grid_and_out_of_stock(client, auth_headers):
+    """Ensure product pages containing a related-products .products-grid are parsed as product, and 'Sandėlyje nėra' is out_of_stock."""
+    html_with_related = """<!DOCTYPE html><html><head>
+      <link rel="canonical" href="https://www.audiovideo.lt/boom-10-related-test" />
+    </head><body>
+      <div class="product-view">
+        <h1>BOOM 10 Related Test</h1>
+        <span class="price">3,00 €</span>
+        <p class="availability out-of-stock"><span>Sandėlyje nėra</span></p>
+        <div class="box-description"><div class="std"><p>Matmenys: 100x50cm<br/>Storis: 10mm</p></div></div>
+      </div>
+      <div class="box-up-sell">
+        <ul class="products-grid"><li class="item"><a href="https://www.audiovideo.lt/other">Other</a></li></ul>
+      </div>
+    </body></html>"""
+    resp = client.post(
+        "/api/v1/scraping/snapshot-and-scrape",
+        json={"url": "https://www.audiovideo.lt/boom-10-related-test", "html_content": html_with_related, "force_refresh": True},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["page_type"] == "product"
+    assert data["product"]["in_stock"] is False
+    assert data["product"]["specifications_count"] >= 2
+    assert "Matmenys" in data["product"]["description"]

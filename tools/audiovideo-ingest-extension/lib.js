@@ -98,21 +98,35 @@
     return isJpeg || isPng || isWebp;
   }
 
+  function imageVariantScore(url) {
+    const clean = (url || "").split("?")[0].toLowerCase();
+    if (!clean.includes("/cache/")) return 10000;
+    const dimMatch = clean.match(/\/(\d{2,4})x(\d{2,4})\//);
+    if (dimMatch) {
+      return parseInt(dimMatch[1], 10);
+    }
+    if (clean.includes("thumbnail")) return 65;
+    if (clean.includes("small_image")) return 150;
+    if (clean.includes("/image/")) return 500;
+    return 300;
+  }
+
   function dedupeImageUrls(urls, maxCount = 6) {
-    // Prefer full-size or largest variant when multiple cache/thumbnail paths share the same filename
+    // Keep the largest gallery variant per base filename (all Magento gallery URLs live under /cache/)
     const byName = new Map();
     for (const u of urls || []) {
       if (!u || !u.includes("media/catalog/product/")) continue;
       const clean = u.split("?")[0];
       const fname = clean.split("/").pop().toLowerCase();
       if (!fname) continue;
-      const isThumb = /\/\d{2,3}x\d{2,3}\/|small_image|thumbnail/i.test(clean);
+      const score = imageVariantScore(clean);
       const existing = byName.get(fname);
-      if (!existing || (existing.isThumb && !isThumb)) {
-        byName.set(fname, { url: u, isThumb });
+      if (!existing || score > existing.score) {
+        byName.set(fname, { url: u, score });
       }
     }
     return Array.from(byName.values())
+      .sort((a, b) => b.score - a.score)
       .map((x) => x.url)
       .slice(0, maxCount);
   }

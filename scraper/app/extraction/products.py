@@ -235,10 +235,11 @@ def _extract_availability(soup: BeautifulSoup) -> tuple:
         in_stock = None
         if txt:
             lower = txt.lower()
-            if any(k in lower for k in ["yra", "sandėlyje", "in stock", "turime"]):
-                in_stock = True
-            elif any(k in lower for k in ["nėra", "išparduota", "out of stock", "neturime"]):
+            # Check negative/out-of-stock phrases FIRST so "Sandėlyje nėra" does not match "sandėlyje"
+            if any(k in lower for k in ["nėra", "nera", "išparduota", "isparduota", "out of stock", "out-of-stock", "neturime", "laikinai"]):
                 in_stock = False
+            elif any(k in lower for k in ["yra", "sandėlyje", "sandelyje", "in stock", "turime"]):
+                in_stock = True
         return txt, in_stock
     return None, None
 

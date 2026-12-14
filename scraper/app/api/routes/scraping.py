@@ -316,14 +316,19 @@ def snapshot_and_scrape(
     # Step 2: Parse and Scrape the Saved HTML Page
     soup = BeautifulSoup(html, "lxml")
     has_product_form = bool(soup.select_one("form#product_addtocart_form, .product-view, .product-essential, .product-info-main"))
-    has_category_listing = bool(soup.select_one(".products-grid, .category-products, .products-list"))
+    has_category_listing = bool(soup.select_one(".category-products, .products-list")) or (
+        bool(soup.select_one(".products-grid")) and not has_product_form
+    )
+    has_product_schema = bool(
+        soup.find("script", type="application/ld+json", string=lambda s: s and '"Product"' in s)
+        or soup.find(attrs={"itemtype": lambda v: v and "Product" in v})
+    )
 
     is_product = (
-        has_product_form or
-        (url.endswith(".html") and not has_category_listing) or
-        bool(soup.find("script", type="application/ld+json", string=lambda s: s and '"Product"' in s)) or
-        bool(soup.find(attrs={"itemtype": lambda v: v and "Product" in v}))
-    ) and not has_category_listing
+        has_product_form
+        or has_product_schema
+        or (url.endswith(".html") and not has_category_listing)
+    )
 
     if is_product:
         prod_create = extract_product_detail(html, effective_url)

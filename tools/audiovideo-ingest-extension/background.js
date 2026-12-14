@@ -61,7 +61,37 @@ async function ensureDedicatedTab() {
   return created.id;
 }
 
-async function navigateAndCapture(tabId, url, timeoutMs = 15000) {
+async function fetchRailwayStats() {
+  try {
+    const r = await fetch(`${RAILWAY_BASE}/api/v1/system/stats`);
+    if (r.ok) {
+      const j = await r.json();
+      return j.data || null;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+async function navigateAndCapture(tabId, url, timeoutMs = 18000) {
+  let prevHref = "";
+  let prevH1 = "";
+  try {
+    const prevTab = await chrome.tabs.get(tabId);
+    prevHref = prevTab ? prevTab.url || "" : "";
+    const preExec = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => {
+        const h1 = document.querySelector("h1");
+        return h1 ? h1.textContent.trim() : document.title || "";
+      }
+    });
+    prevH1 = (preExec && preExec[0] && preExec[0].result) || "";
+  } catch {
+    // Ignore pre-read errors on blank/new tab
+  }
+
   const navRes = await AudiovideoLib.retryTabOp(
     () => chrome.tabs.update(tabId, { url }),
     3,
@@ -72,15 +102,27 @@ async function navigateAndCapture(tabId, url, timeoutMs = 15000) {
   }
 
   const deadline = Date.now() + timeoutMs;
+  const settleStart = Date.now();
   let lastHtml = "";
+
+  await sleep(600);
 
   while (Date.now() < deadline) {
     await sleep(700);
+    const tabRes = await AudiovideoLib.retryTabOp(() => chrome.tabs.get(tabId), 2, 500);
+    if (tabRes.ok && tabRes.value && tabRes.value.status !== "complete" && Date.now() < settleStart + 5000) {
+      continue;
+    }
     const execRes = await AudiovideoLib.retryTabOp(
       () =>
         chrome.scripting.executeScript({
           target: { tabId },
-          func: () => (document.documentElement ? document.documentElement.outerHTML : "")
+          func: () => ({
+            readyState: document.readyState,
+            href: window.location.href,
+            h1: ((document.querySelector("h1") && document.querySelector("h1").textContent) || "").trim(),
+            html: document.documentElement ? document.documentElement.outerHTML : ""
+          })
         }),
       2,
       800
@@ -89,8 +131,21 @@ async function navigateAndCapture(tabId, url, timeoutMs = 15000) {
       if (execRes.isTransient) continue;
       return { transientError: execRes.error, retries: execRes.retries, html: lastHtml };
     }
-    const results = execRes.value;
-    lastHtml = (results && results[0] && results[0].result) || "";
+    const payload = (execRes.value && execRes.value[0] && execRes.value[0].result) || {};
+    lastHtml = payload.html || "";
+    const isSettling = Date.now() < settleStart + 5000;
+    if (isSettling && payload.readyState !== "complete") {
+      continue;
+    }
+    if (
+      isSettling &&
+      prevHref &&
+      payload.href === prevHref &&
+      prevH1 &&
+      payload.h1 === prevH1
+    ) {
+      continue;
+    }
     if (
       AudiovideoLib.isChallengeHtml(lastHtml) ||
       AudiovideoLib.is404Html(lastHtml) ||
@@ -336,6 +391,8 @@ async function runQueueLoop(queue, apiKey, limit) {
 
     const rawImages = product.images || [];
     const images = AudiovideoLib.dedupeImageUrls(rawImages, 6);
+    const capturedHtmlLength = html.length;
+    const hasDescriptionBlock = /box-description|product\.attribute\.description|itemprop=["']description["']|short-description/i.test(html);
     let uploadedImages = 0;
     let attemptedImages = 0;
     const imageLogs = [];
@@ -412,6 +469,10 @@ async function runQueueLoop(queue, apiKey, limit) {
         isNewProduct,
         specificationsCount,
         descriptionLength,
+        capturedHtmlLength,
+        hasDescriptionBlock,
+        rawImageCount: rawImages.length,
+        dedupedImageCount: images.length,
         uploadedImages,
         attemptedImages,
         imageLogs,
@@ -427,6 +488,8 @@ async function runQueueLoop(queue, apiKey, limit) {
     await randomHumanDelay();
   }
 
+  const finalStats = await fetchRailwayStats();
+  await setStorage({ finalStats });
   await updateStatus({
     running: false,
     paused: false,
@@ -443,6 +506,9 @@ async function startOrResume({ apiKey, limit, includeExtras, isResume }) {
     return;
   }
   await setStorage({ apiKey, limit, includeExtras });
+
+  const initialStats = await fetchRailwayStats();
+  await setStorage({ initialStats, finalStats: null });
 
   const { progressMap = {} } = await getStorage(["progressMap"]);
   const resp = await fetch(`${RAILWAY_BASE}/api/v1/products?limit=200`);

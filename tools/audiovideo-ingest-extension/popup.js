@@ -33,7 +33,7 @@ function render() {
 }
 
 document.getElementById("exportBtn").addEventListener("click", () => {
-  chrome.storage.local.get(["runtimeState", "progressMap"], (res) => {
+  chrome.storage.local.get(["initialStats", "finalStats", "runtimeState", "progressMap"], (res) => {
     const blob = new Blob([JSON.stringify(res, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
