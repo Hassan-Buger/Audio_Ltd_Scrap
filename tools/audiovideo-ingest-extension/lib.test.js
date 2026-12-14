@@ -144,3 +144,13 @@ test("pickSearchResultUrl rejects fuzzy Bass Habit matches without exact model t
   assert.equal(lib.pickSearchResultUrl(fuzzyHtml, title), null);
   assert.equal(lib.hasTitleTokenOverlap(title, "Bass Habit SPL Elite SE200M"), false);
 });
+
+test("buildQueue with imagesOnly=true includes complete products not yet in progressMap", () => {
+  const api = [
+    { id: 10, canonical_url: "https://www.audiovideo.lt/p10", title: "Product 10", is_complete: true },
+    { id: 11, canonical_url: "https://www.audiovideo.lt/p11", title: "Product 11", is_complete: true }
+  ];
+  const prog = { "https://www.audiovideo.lt/p10": { status: "success" } };
+  const q = lib.buildQueue(api, [], prog, 0, false, [], true);
+  assert.deepEqual(q.map((x) => x.id), [11]);
+});

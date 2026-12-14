@@ -184,8 +184,18 @@ class ProductRepository:
             if description:
                 if not prod.description or len(description) > len(prod.description or ""):
                     prod.description = description
-            if data.images and (not prod.images or len(data.images) > len(prod.images or [])):
-                prod.images = data.images
+            if data.images:
+                existing_imgs = prod.images or []
+                existing_only_thumbs = bool(existing_imgs) and all(
+                    any(t in str(u).lower() for t in ("/small_image/", "/thumbnail/", "/150x150/", "/65x65/"))
+                    for u in existing_imgs
+                )
+                incoming_has_better = any(
+                    not any(t in str(u).lower() for t in ("/small_image/", "/thumbnail/", "/150x150/", "/65x65/"))
+                    for u in data.images
+                )
+                if not existing_imgs or len(data.images) > len(existing_imgs) or (existing_only_thumbs and incoming_has_better):
+                    prod.images = data.images
 
             # Check price change for history
             if price is not None and prod.price != price:

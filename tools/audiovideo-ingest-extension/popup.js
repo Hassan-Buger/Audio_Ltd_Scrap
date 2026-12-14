@@ -10,12 +10,13 @@ function getConfig() {
     apiKey: document.getElementById("apiKey").value.trim(),
     limit: parseLimit(document.getElementById("limit").value),
     targetIds: document.getElementById("targetIds").value.trim(),
-    includeExtras: document.getElementById("includeExtras").checked
+    includeExtras: document.getElementById("includeExtras").checked,
+    imagesOnly: document.getElementById("imagesOnly").checked
   };
 }
 
 function render() {
-  chrome.storage.local.get(["apiKey", "limit", "targetIds", "includeExtras", "runtimeState", "progressMap"], (res) => {
+  chrome.storage.local.get(["apiKey", "limit", "targetIds", "includeExtras", "imagesOnly", "runtimeState", "progressMap"], (res) => {
     if (!configHydrated) {
       if (res.apiKey && !document.getElementById("apiKey").value) {
         document.getElementById("apiKey").value = res.apiKey;
@@ -28,6 +29,9 @@ function render() {
       }
       if (typeof res.includeExtras === "boolean") {
         document.getElementById("includeExtras").checked = res.includeExtras;
+      }
+      if (typeof res.imagesOnly === "boolean") {
+        document.getElementById("imagesOnly").checked = res.imagesOnly;
       }
       configHydrated = true;
     }
@@ -70,6 +74,10 @@ document.getElementById("targetIds").addEventListener("input", (e) => {
 
 document.getElementById("includeExtras").addEventListener("change", (e) => {
   chrome.storage.local.set({ includeExtras: Boolean(e.target.checked) });
+});
+
+document.getElementById("imagesOnly").addEventListener("change", (e) => {
+  chrome.storage.local.set({ imagesOnly: Boolean(e.target.checked) });
 });
 
 document.getElementById("startBtn").addEventListener("click", () => {

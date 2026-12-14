@@ -565,12 +565,12 @@ async function runQueueLoop(queue, apiKey, limit) {
   });
 }
 
-async function startOrResume({ apiKey, limit, targetIds, includeExtras, isResume }) {
+async function startOrResume({ apiKey, limit, targetIds, includeExtras, imagesOnly, isResume }) {
   if (!apiKey) {
     await updateStatus({ lastMessage: "Enter your Railway API key first." });
     return;
   }
-  await setStorage({ apiKey, limit, targetIds: targetIds || "", includeExtras });
+  await setStorage({ apiKey, limit, targetIds: targetIds || "", includeExtras, imagesOnly: Boolean(imagesOnly) });
 
   const initialStats = await fetchRailwayStats();
   await setStorage({ initialStats, finalStats: null });
@@ -586,7 +586,7 @@ async function startOrResume({ apiKey, limit, targetIds, includeExtras, isResume
   const extraItems = includeExtras ? EXTRA_BOOM_ITEMS : [];
   const parsedTargetIds = AudiovideoLib.parseTargetIds(targetIds);
   // Fetch full un-limited queue so transient tab errors don't consume the limit
-  const fullQueue = AudiovideoLib.buildQueue(apiProducts, extraItems, progressMap, 0, !isResume, parsedTargetIds);
+  const fullQueue = AudiovideoLib.buildQueue(apiProducts, extraItems, progressMap, 0, !isResume, parsedTargetIds, Boolean(imagesOnly));
 
   if (fullQueue.length === 0) {
     await updateStatus({

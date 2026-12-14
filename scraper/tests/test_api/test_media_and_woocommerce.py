@@ -242,3 +242,51 @@ def test_snapshot_with_product_id_rejects_category_listing(client, auth_headers)
     )
     assert resp.status_code == 422
     assert resp.json()["detail"]["code"] == "NOT_A_PRODUCT_PAGE"
+
+
+def test_gallery_image_upgrade_replaces_150x150_jsonld_thumbnail(client, auth_headers):
+    """Ensure full-size DOM gallery links upgrade 150x150 JSON-LD thumbnails and deduplicate by filename."""
+    thumb_only_html = """<!DOCTYPE html><html><head>
+      <script type="application/ld+json">{"@type":"Product","name":"Gallery Test Speaker","image":"https://www.audiovideo.lt/media/catalog/product/cache/1/small_image/150x150/abc/s/p/speaker1.jpg","offers":{"price":"99.00","priceCurrency":"EUR"}}</script>
+    </head><body>
+      <div class="product-view"><h1>Gallery Test Speaker</h1></div>
+    </body></html>"""
+    r1 = client.post(
+        "/api/v1/scraping/snapshot-and-scrape",
+        json={"url": "https://www.audiovideo.lt/gallery-test-speaker", "html_content": thumb_only_html, "force_refresh": True},
+        headers=auth_headers,
+    )
+    assert r1.status_code == 200
+    pid = r1.json()["data"]["product"]["id"]
+    assert r1.json()["data"]["product"]["images"] == [
+        "https://www.audiovideo.lt/media/catalog/product/cache/1/small_image/150x150/abc/s/p/speaker1.jpg"
+    ]
+
+    full_gallery_html = """<!DOCTYPE html><html><head>
+      <script type="application/ld+json">{"@type":"Product","name":"Gallery Test Speaker","image":"https://www.audiovideo.lt/media/catalog/product/cache/1/small_image/150x150/abc/s/p/speaker1.jpg","offers":{"price":"99.00","priceCurrency":"EUR"}}</script>
+    </head><body>
+      <div class="product-view">
+        <h1>Gallery Test Speaker</h1>
+        <div class="product-img-box">
+          <a href="https://www.audiovideo.lt/media/catalog/product/cache/1/image/800x800/abc/s/p/speaker1.jpg">
+            <img src="https://www.audiovideo.lt/media/catalog/product/cache/1/image/500x500/abc/s/p/speaker1.jpg" />
+          </a>
+          <div class="more-views">
+            <a href="https://www.audiovideo.lt/media/catalog/product/cache/1/image/800x800/abc/s/p/speaker2.jpg">
+              <img src="https://www.audiovideo.lt/media/catalog/product/cache/1/thumbnail/65x65/abc/s/p/speaker2.jpg" />
+            </a>
+          </div>
+        </div>
+      </div>
+    </body></html>"""
+    r2 = client.post(
+        "/api/v1/scraping/snapshot-and-scrape",
+        json={"url": "https://www.audiovideo.lt/gallery-test-speaker", "html_content": full_gallery_html, "product_id": pid, "force_refresh": True},
+        headers=auth_headers,
+    )
+    assert r2.status_code == 200
+    imgs = r2.json()["data"]["product"]["images"]
+    assert imgs == [
+        "https://www.audiovideo.lt/media/catalog/product/cache/1/image/800x800/abc/s/p/speaker1.jpg",
+        "https://www.audiovideo.lt/media/catalog/product/cache/1/image/800x800/abc/s/p/speaker2.jpg",
+    ]

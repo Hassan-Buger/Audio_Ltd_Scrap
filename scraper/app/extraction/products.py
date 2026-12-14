@@ -59,7 +59,8 @@ def extract_product_detail(html_content: str, source_url: str) -> Optional[Produ
     else:
         description = json_desc or dom_description
 
-    images = (product_data.get("images") if product_data else None) or dom_images or []
+    json_images = (product_data.get("images") if product_data else None) or []
+    images = _dedupe_gallery_images(dom_images + json_images, max_count=6)
     canonical_url = (product_data.get("canonical_url") if product_data else None) or dom_canonical or source_url
     
     specs = dom_specs
@@ -313,24 +314,93 @@ def _extract_description(soup: BeautifulSoup) -> Optional[str]:
     return None
 
 
-def _extract_images(soup: BeautifulSoup, base_url: str) -> List[str]:
-    imgs = []
-    seen = set()
-    gallery = soup.find(class_=lambda c: c and any(k in str(c).lower() for k in ["gallery", "product-image", "media", "fotorama"]))
-    search_scope = gallery if gallery else soup
+def _image_variant_score(url: str) -> int:
+    clean = (url or "").split("?")[0].lower()
+    if "/cache/" not in clean:
+        return 10000
+    m = re.search(r"/(\d{2,4})x(\d{2,4})/", clean)
+    if m:
+        return int(m.group(1))
+    if "thumbnail" in clean:
+        return 65
+    if "small_image" in clean:
+        return 150
+    if "/image/" in clean:
+        return 500
+    return 300
 
-    for img in search_scope.find_all("img"):
-        src = img.get("data-zoom-image") or img.get("data-src") or img.get("data-original") or img.get("data-lazy-src") or img.get("src")
-        if src and src.startswith("data:"):
-            src = img.get("data-zoom-image") or img.get("data-src") or img.get("data-original") or img.get("data-lazy-src")
-        if src and not src.startswith("data:"):
-            full = urljoin(base_url, src.strip())
-            # Exclude small icons or logos
-            if not any(x in full.lower() for x in ["logo", "icon", "placeholder", "badge"]):
-                if full not in seen:
-                    seen.add(full)
-                    imgs.append(full)
-    return imgs
+
+def _dedupe_gallery_images(urls: List[str], max_count: int = 6) -> List[str]:
+    by_name: Dict[str, tuple[int, str]] = {}
+    order: List[str] = []
+    for u in urls:
+        if not u:
+            continue
+        clean = u.split("?")[0]
+        fname = clean.rsplit("/", 1)[-1].lower()
+        if not fname:
+            continue
+        score = _image_variant_score(clean)
+        if fname not in by_name:
+            order.append(fname)
+            by_name[fname] = (score, u)
+        elif score > by_name[fname][0]:
+            by_name[fname] = (score, u)
+    ranked = sorted((by_name[f][0], idx, by_name[f][1]) for idx, f in enumerate(order))
+    ranked.sort(key=lambda x: (-x[0], x[1]))
+    return [x[2] for x in ranked[:max_count]]
+
+
+def _extract_images(soup: BeautifulSoup, base_url: str) -> List[str]:
+    raw_urls: List[str] = []
+    seen = set()
+
+    def _add(candidate: Optional[str]) -> None:
+        if not candidate or candidate.startswith("data:"):
+            return
+        full = urljoin(base_url, candidate.strip())
+        low = full.lower()
+        if any(x in low for x in ["logo", "icon", "placeholder", "badge"]):
+            return
+        if full not in seen:
+            seen.add(full)
+            raw_urls.append(full)
+
+    # Prefer dedicated product gallery containers and exclude related/upsell product grids
+    scopes = soup.select(".product-img-box, .more-views, .product-media, .fotorama, .product-image-gallery")
+    if not scopes:
+        scopes = soup.select(".product-essential, .product-view, .product-info-main")
+    if not scopes:
+        scopes = [soup]
+
+    for scope in scopes:
+        scope_clone = BeautifulSoup(str(scope), "lxml")
+        for noise in scope_clone.select(".box-up-sell, .box-related, .products-grid, .products-list"):
+            noise.decompose()
+
+        for a in scope_clone.find_all("a", href=True):
+            href = a["href"]
+            if "media/catalog/product/" in href:
+                _add(href)
+            for attr in ("data-zoom-image", "data-large", "data-full"):
+                if a.get(attr):
+                    _add(a.get(attr))
+
+        for img in scope_clone.find_all("img"):
+            src = (
+                img.get("data-zoom-image")
+                or img.get("data-large")
+                or img.get("data-full")
+                or img.get("data-src")
+                or img.get("data-original")
+                or img.get("data-lazy-src")
+                or img.get("src")
+            )
+            if src and src.startswith("data:"):
+                src = img.get("data-zoom-image") or img.get("data-src") or img.get("data-original") or img.get("data-lazy-src")
+            _add(src)
+
+    return _dedupe_gallery_images(raw_urls, max_count=6)
 
 
 def _extract_canonical_url(soup: BeautifulSoup, base_url: str) -> Optional[str]:

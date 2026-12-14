@@ -210,7 +210,7 @@
     return candidates[0].href;
   }
 
-  function buildQueue(apiProducts, extraItems, progressMap, limit, forceExtra, targetIds) {
+  function buildQueue(apiProducts, extraItems, progressMap, limit, forceExtra, targetIds, imagesOnly = false) {
     const queue = [];
     const seenUrls = new Set();
     const seenIds = new Set();
@@ -247,7 +247,7 @@
         if (!item.id || !targetIdSet.has(item.id)) continue;
       } else {
         const isExtra = (item.id && extraById.has(item.id)) || extraByUrl.has(u);
-        if (item.is_complete && !isExtra) {
+        if (!imagesOnly && item.is_complete && !isExtra) {
           continue;
         }
         if (prog[u] && prog[u].status === "success" && !isExtra) {
