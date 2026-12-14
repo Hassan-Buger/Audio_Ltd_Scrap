@@ -13,20 +13,38 @@ from app.schemas.product import ProductCreate, ProductUpdate
 
 class ProductRepository:
     @staticmethod
+    def _strip_numeric_suffix(slug: str) -> str:
+        """Strip trailing -NNNN Magento ID suffix (preserving .html if present)."""
+        import re
+        if slug.lower().endswith(".html"):
+            base = slug[:-5]
+            base = re.sub(r"-\d{3,6}$", "", base)
+            return f"{base}.html"
+        return re.sub(r"-\d{3,6}$", "", slug)
+
+    @staticmethod
     def find_existing_product(
         db: Session,
         canonical_url: str,
         sku: Optional[str] = None,
         ean: Optional[str] = None,
-        brand_name: Optional[str] = None
+        brand_name: Optional[str] = None,
+        target_product_id: Optional[int] = None
     ) -> Optional[Product]:
         """
         Conservative product identity resolution:
+        0. Explicit target_product_id if supplied by queue/caller
         1. EAN/GTIN if present (strong global identifier)
         2. SKU + Brand if present (strong retailer/brand identifier)
-        3. Canonical URL match
-        Variants are not merged based solely on similar titles.
+        3. Canonical URL match (exact or trailing-slash normalized)
+        4. Trailing URL slug match (normalizing category-path vs root-path and -NNNN suffix)
         """
+        # 0. Explicit product ID match
+        if target_product_id is not None:
+            prod = db.get(Product, target_product_id)
+            if prod:
+                return prod
+
         # 1. EAN check
         if ean:
             prod = db.execute(select(Product).where(Product.ean == ean)).scalar_one_or_none()
@@ -43,29 +61,54 @@ class ProductRepository:
             if prod:
                 return prod
 
-        # 3. Canonical URL match
+        # 3. Canonical URL match (exact + trailing-slash normalized)
         if canonical_url:
+            clean_url = canonical_url.rstrip("/")
             prod = db.execute(
-                select(Product).where(Product.canonical_url == canonical_url)
+                select(Product).where(
+                    or_(Product.canonical_url == canonical_url, Product.canonical_url == clean_url, Product.canonical_url == f"{clean_url}/")
+                )
             ).scalar_one_or_none()
             if prod:
                 return prod
 
-            # 4. Trailing URL slug match (handles category-prefixed vs root canonical Magento URLs)
-            slug = canonical_url.rstrip("/").split("?")[0].split("/")[-1]
-            if slug and "." not in slug or (slug and slug.endswith(".html")):
+            # 4. Trailing URL slug match (handles category-prefixed vs root canonical Magento URLs & -NNNN suffixes)
+            slug = clean_url.split("?")[0].split("/")[-1]
+            if slug and ("." not in slug or slug.endswith(".html")):
                 candidates = list(
                     db.execute(
-                        select(Product).where(Product.canonical_url.ilike(f"%/{slug}"))
+                        select(Product).where(
+                            or_(Product.canonical_url.ilike(f"%/{slug}"), Product.canonical_url.ilike(f"%/{slug}/"))
+                        )
                     ).scalars().all()
                 )
                 if len(candidates) == 1:
                     return candidates[0]
 
+                base_slug = ProductRepository._strip_numeric_suffix(slug)
+                if base_slug and base_slug != slug:
+                    suffix_candidates = list(
+                        db.execute(
+                            select(Product).where(
+                                or_(
+                                    Product.canonical_url.ilike(f"%/{base_slug}"),
+                                    Product.canonical_url.ilike(f"%/{base_slug}/"),
+                                    Product.canonical_url.ilike(f"%/{base_slug}-%"),
+                                )
+                            )
+                        ).scalars().all()
+                    )
+                    if len(suffix_candidates) == 1:
+                        return suffix_candidates[0]
+
         return None
 
     @staticmethod
-    def upsert_product(db: Session, data: ProductCreate) -> Tuple[Product, bool]:
+    def upsert_product(
+        db: Session,
+        data: ProductCreate,
+        target_product_id: Optional[int] = None
+    ) -> Tuple[Product, bool]:
         """
         Create or update a product record, managing relationships, specs, price history, and provenance.
         Returns: (product, is_new)
@@ -76,12 +119,21 @@ class ProductRepository:
             canonical_url=data.canonical_url,
             sku=data.sku,
             ean=data.ean,
-            brand_name=data.brand_name
+            brand_name=data.brand_name,
+            target_product_id=target_product_id
         )
 
         is_new = False
         if existing:
             prod = existing
+            if data.canonical_url and prod.canonical_url != data.canonical_url:
+                collision = db.execute(
+                    select(Product).where(
+                        and_(Product.canonical_url == data.canonical_url, Product.id != prod.id)
+                    )
+                ).scalar_one_or_none()
+                if not collision:
+                    prod.canonical_url = data.canonical_url
             # Update mutable fields without overwriting non-null values with null
             if data.title and not prod.title:
                 prod.title = data.title

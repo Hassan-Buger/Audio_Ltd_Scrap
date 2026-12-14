@@ -36,21 +36,39 @@ test("isValidImageBytes accepts JPEG/PNG and rejects SVG/HTML", () => {
   assert.equal(lib.isValidImageBytes(svgBytes, "image/jpeg"), false);
 });
 
-test("buildQueue includes extras, skips completed/dummy, and respects limit", () => {
+test("buildQueue includes extras with product_id, skips completed/dummy, and respects limit", () => {
   const apiProducts = [
-    { canonical_url: "https://www.audiovideo.lt/nerandate-norimos-prekes", title: "Nerandate", is_complete: false },
-    { canonical_url: "https://www.audiovideo.lt/boom-10", title: "BOOM 10", is_complete: true },
-    { canonical_url: "https://www.audiovideo.lt/item-3", title: "Item 3", is_complete: false },
-    { canonical_url: "https://www.audiovideo.lt/item-4", title: "Item 4", is_complete: false }
+    { id: 1, canonical_url: "https://www.audiovideo.lt/nerandate-norimos-prekes", title: "Nerandate", is_complete: false },
+    { id: 2, canonical_url: "https://www.audiovideo.lt/boom-10", title: "BOOM 10", is_complete: true },
+    { id: 3, canonical_url: "https://www.audiovideo.lt/item-3", title: "Item 3", is_complete: false },
+    { id: 4, canonical_url: "https://www.audiovideo.lt/item-4", title: "Item 4", is_complete: false }
   ];
-  const extras = ["https://www.audiovideo.lt/boom-10"];
+  const extras = [{ id: 2, url: "https://www.audiovideo.lt/boom-10" }];
   const progress = {
     "https://www.audiovideo.lt/item-3": { status: "success" }
   };
 
   const q = lib.buildQueue(apiProducts, extras, progress, 3, true);
   assert.deepEqual(q, [
-    "https://www.audiovideo.lt/boom-10",
-    "https://www.audiovideo.lt/item-4"
+    { id: 2, url: "https://www.audiovideo.lt/boom-10" },
+    { id: 4, url: "https://www.audiovideo.lt/item-4" }
   ]);
+});
+
+test("retryTabOp retries transient tab-edit error and succeeds", async () => {
+  let calls = 0;
+  const res = await lib.retryTabOp(
+    async () => {
+      calls++;
+      if (calls < 3) {
+        throw new Error("Tabs cannot be edited right now (user may be dragging a tab).");
+      }
+      return "ok";
+    },
+    3,
+    10
+  );
+  assert.equal(res.ok, true);
+  assert.equal(res.value, "ok");
+  assert.equal(res.retries, 2);
 });

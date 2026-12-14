@@ -98,18 +98,28 @@
     return isJpeg || isPng || isWebp;
   }
 
-  function buildQueue(apiProducts, extraUrls, progressMap, limit, forceExtra) {
+  function buildQueue(apiProducts, extraItems, progressMap, limit, forceExtra) {
     const queue = [];
-    const seen = new Set();
-    const extraSet = new Set(extraUrls || []);
+    const seenUrls = new Set();
+    const seenIds = new Set();
+    const extraById = new Map();
+    const extraByUrl = new Set();
+    for (const ex of extraItems || []) {
+      const item = typeof ex === "string" ? { id: null, url: ex } : ex;
+      if (!item || !item.url) continue;
+      if (item.id) extraById.set(item.id, item);
+      extraByUrl.add(item.url);
+    }
     const prog = progressMap || {};
 
-    // Add extra URLs first (e.g. BOOM 10 ID 2 and BOOM 10L ID 5)
-    for (const eu of extraUrls || []) {
-      if (!eu || seen.has(eu)) continue;
-      if (!forceExtra && prog[eu] && prog[eu].status === "success") continue;
-      seen.add(eu);
-      queue.push(eu);
+    // Add extra items first (e.g. BOOM 10 ID 2 and BOOM 10L ID 5)
+    for (const ex of extraItems || []) {
+      const item = typeof ex === "string" ? { id: null, url: ex } : ex;
+      if (!item || !item.url || seenUrls.has(item.url)) continue;
+      if (!forceExtra && prog[item.url] && prog[item.url].status === "success") continue;
+      seenUrls.add(item.url);
+      if (item.id) seenIds.add(item.id);
+      queue.push({ id: item.id || null, url: item.url });
     }
 
     for (const item of apiProducts || []) {
@@ -118,15 +128,18 @@
       if (!u || u.toLowerCase().includes("nerandate-norimos-prekes") || title.includes("nerandate ko reikia")) {
         continue;
       }
-      if (item.is_complete && !extraSet.has(u)) {
+      if (item.id && seenIds.has(item.id)) continue;
+      const isExtra = (item.id && extraById.has(item.id)) || extraByUrl.has(u);
+      if (item.is_complete && !isExtra) {
         continue;
       }
-      if (prog[u] && prog[u].status === "success" && !extraSet.has(u)) {
+      if (prog[u] && prog[u].status === "success" && !isExtra) {
         continue;
       }
-      if (!seen.has(u)) {
-        seen.add(u);
-        queue.push(u);
+      if (!seenUrls.has(u)) {
+        seenUrls.add(u);
+        if (item.id) seenIds.add(item.id);
+        queue.push({ id: item.id || null, url: u });
       }
     }
 
@@ -136,12 +149,31 @@
     return queue;
   }
 
+  async function retryTabOp(fn, maxRetries = 3, delayMs = 1500) {
+    let lastErr;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        return { ok: true, value: await fn(), retries: attempt };
+      } catch (err) {
+        lastErr = err;
+        const msg = String(err || "").toLowerCase();
+        const isTransient = msg.includes("tabs cannot be edited") || msg.includes("dragging") || msg.includes("no tab with id");
+        if (!isTransient || attempt === maxRetries) {
+          return { ok: false, error: String(err), retries: attempt, isTransient };
+        }
+        await new Promise((r) => setTimeout(r, delayMs));
+      }
+    }
+    return { ok: false, error: String(lastErr), retries: maxRetries, isTransient: true };
+  }
+
   return {
     isChallengeHtml,
     is404Html,
     hasProductMarkers,
     getRootSlugUrl,
     isValidImageBytes,
-    buildQueue
+    buildQueue,
+    retryTabOp
   };
 });

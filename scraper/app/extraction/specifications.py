@@ -63,24 +63,28 @@ def extract_specifications(soup: BeautifulSoup) -> List[SpecificationItem]:
                     unit=unit
                 ))
 
-    # Pattern 3: Bullet points in description formatted as "Label: Value"
+    # Pattern 3: Bullet points or lines in description formatted as "Label: Value"
     if not specs:
-        desc = soup.find(class_=lambda c: c and any(k in str(c).lower() for k in ["description", "aprasymas", "product-info"]))
-        if desc:
-            for li in desc.find_all("li"):
-                text = clean_text(li.get_text())
-                if text and ":" in text:
-                    parts = text.split(":", 1)
-                    lbl = clean_text(parts[0])
-                    raw_val = clean_text(parts[1])
-                    if lbl and raw_val and len(lbl) < 60 and lbl.lower() not in seen_labels:
-                        seen_labels.add(lbl.lower())
-                        raw, num, unit = parse_specification_value(raw_val)
-                        specs.append(SpecificationItem(
-                            label=lbl,
-                            value=raw,
-                            numeric_value=num,
-                            unit=unit
-                        ))
+        descs = soup.find_all(class_=lambda c: c and any(k in str(c).lower() for k in ["description", "aprasymas", "product-info", "std"]))
+        for desc in descs:
+            candidates = [li.get_text("\n") for li in desc.find_all("li")]
+            if not candidates:
+                candidates = desc.get_text("\n").splitlines()
+            for raw_line in candidates:
+                for line in raw_line.splitlines():
+                    text = clean_text(line)
+                    if text and ":" in text:
+                        parts = text.split(":", 1)
+                        lbl = clean_text(parts[0])
+                        raw_val = clean_text(parts[1])
+                        if lbl and raw_val and 2 <= len(lbl) < 60 and lbl.lower() not in seen_labels:
+                            seen_labels.add(lbl.lower())
+                            raw, num, unit = parse_specification_value(raw_val)
+                            specs.append(SpecificationItem(
+                                label=lbl,
+                                value=raw,
+                                numeric_value=num,
+                                unit=unit
+                            ))
 
     return specs

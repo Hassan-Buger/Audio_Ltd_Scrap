@@ -1,9 +1,15 @@
 importScripts("lib.js");
 
 const RAILWAY_BASE = "https://audioltdscrap-production-540ccae2.up.railway.app";
-const EXTRA_BOOM_URLS = [
-  "https://www.audiovideo.lt/automobiliu-garso-aparatura/garso-izoliacija/boom-10-akustinis-porolonas-zemu-dazniu-dezes-vidui",
-  "https://www.audiovideo.lt/boom-20l-lipnus-akustinis-porolonas-zemu-dazniu-dezes-vidui"
+const EXTRA_BOOM_ITEMS = [
+  {
+    id: 2,
+    url: "https://www.audiovideo.lt/automobiliu-garso-aparatura/garso-izoliacija/boom-10-akustinis-porolonas-zemu-dazniu-dezes-vidui"
+  },
+  {
+    id: 5,
+    url: "https://www.audiovideo.lt/automobiliu-garso-aparatura/garso-izoliacija/boom-20l-lipnus-akustinis-porolonas-zemu-dazniu-dezes-vidui"
+  }
 ];
 
 let runtimeState = {
@@ -54,55 +60,108 @@ async function ensureDedicatedTab() {
 }
 
 async function navigateAndCapture(tabId, url, timeoutMs = 15000) {
-  await chrome.tabs.update(tabId, { url });
+  const navRes = await AudiovideoLib.retryTabOp(
+    () => chrome.tabs.update(tabId, { url }),
+    3,
+    1500
+  );
+  if (!navRes.ok) {
+    return { transientError: navRes.error, retries: navRes.retries, html: "" };
+  }
+
   const deadline = Date.now() + timeoutMs;
   let lastHtml = "";
 
-  // Wait for tab load + DOM markers
   while (Date.now() < deadline) {
     await sleep(700);
-    try {
-      const results = await chrome.scripting.executeScript({
-        target: { tabId },
-        func: () => document.documentElement ? document.documentElement.outerHTML : ""
-      });
-      lastHtml = (results && results[0] && results[0].result) || "";
-      if (
-        AudiovideoLib.isChallengeHtml(lastHtml) ||
-        AudiovideoLib.is404Html(lastHtml) ||
-        AudiovideoLib.hasProductMarkers(lastHtml)
-      ) {
-        return lastHtml;
-      }
-    } catch {
-      // Tab may still be navigating
+    const execRes = await AudiovideoLib.retryTabOp(
+      () =>
+        chrome.scripting.executeScript({
+          target: { tabId },
+          func: () => (document.documentElement ? document.documentElement.outerHTML : "")
+        }),
+      2,
+      800
+    );
+    if (!execRes.ok) {
+      if (execRes.isTransient) continue;
+      return { transientError: execRes.error, retries: execRes.retries, html: lastHtml };
+    }
+    const results = execRes.value;
+    lastHtml = (results && results[0] && results[0].result) || "";
+    if (
+      AudiovideoLib.isChallengeHtml(lastHtml) ||
+      AudiovideoLib.is404Html(lastHtml) ||
+      AudiovideoLib.hasProductMarkers(lastHtml)
+    ) {
+      return { transientError: null, retries: navRes.retries, html: lastHtml };
     }
   }
-  return lastHtml;
+  return { transientError: null, retries: navRes.retries, html: lastHtml };
 }
 
 async function fetchImageBytesInTab(tabId, remoteUrl) {
-  const results = await chrome.scripting.executeScript({
-    target: { tabId },
-    args: [remoteUrl],
-    func: async (imgUrl) => {
-      try {
-        const resp = await fetch(imgUrl, { credentials: "include" });
-        if (!resp.ok) return { ok: false, status: resp.status };
-        const ctype = resp.headers.get("content-type") || "image/jpeg";
-        const buf = await resp.arrayBuffer();
-        const bytes = new Uint8Array(buf);
-        let binary = "";
-        const chunk = 0x8000;
-        for (let i = 0; i < bytes.length; i += chunk) {
-          binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  const execRes = await AudiovideoLib.retryTabOp(
+    () =>
+      chrome.scripting.executeScript({
+        target: { tabId },
+        args: [remoteUrl],
+        func: async (imgUrl) => {
+          const toB64 = (bytes) => {
+            let binary = "";
+            const chunk = 0x8000;
+            for (let i = 0; i < bytes.length; i += chunk) {
+              binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+            }
+            return btoa(binary);
+          };
+
+          // 1. Direct same-origin page fetch with credentials & explicit page referer
+          try {
+            const resp = await fetch(imgUrl, {
+              credentials: "include",
+              referrer: window.location.href,
+              referrerPolicy: "strict-origin-when-cross-origin"
+            });
+            if (resp.ok) {
+              const ctype = resp.headers.get("content-type") || "image/jpeg";
+              const buf = await resp.arrayBuffer();
+              const bytes = new Uint8Array(buf);
+              return { ok: true, method: "fetch", status: resp.status, ctype, b64: toB64(bytes) };
+            }
+          } catch {
+            // Fall through to <img> element load
+          }
+
+          // 2. Fallback: load via same-origin Image() (sends Sec-Fetch-Dest: image) + canvas export
+          try {
+            const loaded = await new Promise((resolve, reject) => {
+              const img = new Image();
+              img.crossOrigin = "use-credentials";
+              img.referrerPolicy = "strict-origin-when-cross-origin";
+              img.onload = () => resolve(img);
+              img.onerror = () => reject(new Error("Image load failed (403 or missing)"));
+              img.src = imgUrl;
+            });
+            const canvas = document.createElement("canvas");
+            canvas.width = loaded.naturalWidth || loaded.width;
+            canvas.height = loaded.naturalHeight || loaded.height;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(loaded, 0, 0);
+            const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.95));
+            if (!blob) return { ok: false, status: 403, error: "canvas toBlob returned null" };
+            const bytes = new Uint8Array(await blob.arrayBuffer());
+            return { ok: true, method: "img-canvas", status: 200, ctype: "image/jpeg", b64: toB64(bytes) };
+          } catch (e) {
+            return { ok: false, status: 403, error: String(e) };
+          }
         }
-        return { ok: true, status: resp.status, ctype, b64: btoa(binary) };
-      } catch (e) {
-        return { ok: false, error: String(e) };
-      }
-    }
-  });
+      }),
+    2,
+    800
+  );
+  if (!execRes.ok) return { ok: false, error: execRes.error };
+  const results = execRes.value;
   return results && results[0] ? results[0].result : { ok: false, error: "executeScript failed" };
 }
 
@@ -128,35 +187,47 @@ async function verifyRailwayMedia(relPath) {
   }
 }
 
-async function recordProgress(url, status, detail) {
+async function recordProgress(url, status, detail, extra = {}) {
   const { progressMap = {} } = await getStorage(["progressMap"]);
   progressMap[url] = {
     status,
     detail: detail || "",
+    ...extra,
     updatedAt: new Date().toISOString()
   };
   await setStorage({ progressMap });
 }
 
-async function runQueueLoop(queue, apiKey) {
+async function runQueueLoop(queue, apiKey, limit) {
   const tabId = await ensureDedicatedTab();
+  const targetLimit = typeof limit === "number" && limit > 0 ? limit : queue.length;
+  let completedAttempts = 0;
 
-  for (let i = 0; i < queue.length; i++) {
+  for (let i = 0; i < queue.length && completedAttempts < targetLimit; i++) {
     if (!runtimeState.running || runtimeState.paused) {
       await updateStatus({ lastMessage: "Paused by operator." });
       return;
     }
 
-    const url = queue[i];
+    const qItem = queue[i];
+    const url = qItem.url;
     await updateStatus({
       currentUrl: url,
-      processed: i,
-      lastMessage: `Loading (${i + 1}/${queue.length}): ${url}`
+      processed: completedAttempts,
+      total: Math.min(targetLimit, queue.length),
+      lastMessage: `Loading (${completedAttempts + 1}/${Math.min(targetLimit, queue.length)}): ${url}`
     });
 
     let effectiveUrl = url;
-    let html = await navigateAndCapture(tabId, url);
+    const cap = await navigateAndCapture(tabId, url);
+    if (cap.transientError) {
+      // Transient tab-edit error after retries: log and do NOT consume limit
+      await recordProgress(url, "transient-error", cap.transientError, { retries: cap.retries });
+      await sleep(1500);
+      continue;
+    }
 
+    let html = cap.html;
     if (AudiovideoLib.isChallengeHtml(html)) {
       await recordProgress(url, "challenge-paused", "Cloudflare verification required");
       await updateStatus({
@@ -173,7 +244,12 @@ async function runQueueLoop(queue, apiKey) {
       if (rootUrl && rootUrl !== url) {
         await updateStatus({ lastMessage: `404 on category URL, trying root slug: ${rootUrl}` });
         await randomHumanDelay();
-        html = await navigateAndCapture(tabId, rootUrl);
+        const fbCap = await navigateAndCapture(tabId, rootUrl);
+        if (fbCap.transientError) {
+          await recordProgress(url, "transient-error", fbCap.transientError, { retries: fbCap.retries });
+          continue;
+        }
+        html = fbCap.html;
         effectiveUrl = rootUrl;
 
         if (AudiovideoLib.isChallengeHtml(html)) {
@@ -189,6 +265,7 @@ async function runQueueLoop(queue, apiKey) {
       }
 
       if (AudiovideoLib.is404Html(html) || !AudiovideoLib.hasProductMarkers(html)) {
+        completedAttempts++;
         await recordProgress(url, "404", "Not found (category + root slug)");
         await randomHumanDelay();
         continue;
@@ -196,12 +273,13 @@ async function runQueueLoop(queue, apiKey) {
     }
 
     if (!AudiovideoLib.hasProductMarkers(html)) {
+      completedAttempts++;
       await recordProgress(url, "snapshot-failed", "Product markers missing after load");
       await randomHumanDelay();
       continue;
     }
 
-    // POST captured HTML to Railway
+    // POST captured HTML to Railway with explicit product_id
     let snapshotData;
     try {
       const snapResp = await fetch(`${RAILWAY_BASE}/api/v1/scraping/snapshot-and-scrape`, {
@@ -213,10 +291,12 @@ async function runQueueLoop(queue, apiKey) {
         body: JSON.stringify({
           url: effectiveUrl,
           html_content: html,
-          force_refresh: true
+          force_refresh: true,
+          product_id: qItem.id || undefined
         })
       });
       if (!snapResp.ok) {
+        completedAttempts++;
         const errTxt = await snapResp.text();
         await recordProgress(url, "snapshot-failed", `HTTP ${snapResp.status}: ${errTxt.slice(0, 120)}`);
         await randomHumanDelay();
@@ -224,6 +304,7 @@ async function runQueueLoop(queue, apiKey) {
       }
       snapshotData = await snapResp.json();
     } catch (e) {
+      completedAttempts++;
       await recordProgress(url, "snapshot-failed", String(e));
       await randomHumanDelay();
       continue;
@@ -233,6 +314,7 @@ async function runQueueLoop(queue, apiKey) {
     const images = product.images || [];
     let uploadedImages = 0;
     let attemptedImages = 0;
+    const imageErrors = [];
 
     for (const imgUrl of images) {
       if (!imgUrl.includes("media/catalog/product/")) continue;
@@ -242,10 +324,12 @@ async function runQueueLoop(queue, apiKey) {
 
       const fetched = await fetchImageBytesInTab(tabId, remoteImgUrl);
       if (!fetched || !fetched.ok || !fetched.b64) {
+        imageErrors.push(`${relPath}: ${fetched && fetched.error ? fetched.error : `HTTP ${fetched && fetched.status}`}`);
         continue;
       }
       const bytes = base64ToUint8Array(fetched.b64);
       if (!AudiovideoLib.isValidImageBytes(bytes, fetched.ctype)) {
+        imageErrors.push(`${relPath}: invalid image bytes`);
         continue;
       }
 
@@ -262,25 +346,34 @@ async function runQueueLoop(queue, apiKey) {
         });
         if (upResp.ok && (await verifyRailwayMedia(relPath))) {
           uploadedImages++;
+        } else {
+          imageErrors.push(`${relPath}: upload/verify failed (${upResp.status})`);
         }
-      } catch {
-        // counted below via uploadedImages < attemptedImages
+      } catch (e) {
+        imageErrors.push(`${relPath}: ${String(e)}`);
       }
     }
 
+    completedAttempts++;
     if (attemptedImages > 0 && uploadedImages === 0) {
-      await recordProgress(url, "image-failed", `Snapshot saved (ID ${product.id}) but 0/${attemptedImages} images verified`);
+      await recordProgress(
+        url,
+        "image-failed",
+        `Snapshot saved (ID ${product.id}) but 0/${attemptedImages} images verified`,
+        { imageErrors: imageErrors.slice(0, 5), retries: cap.retries }
+      );
     } else {
       await recordProgress(
         url,
         "success",
-        `ID ${product.id} | specs=${product.specifications_count || 0} | imgs=${uploadedImages}/${attemptedImages}`
+        `ID ${product.id} | specs=${product.specifications_count || 0} | imgs=${uploadedImages}/${attemptedImages}`,
+        { imageErrors: imageErrors.slice(0, 5), retries: cap.retries }
       );
     }
 
     await updateStatus({
-      processed: i + 1,
-      lastMessage: `Done (${i + 1}/${queue.length}): ${product.title || effectiveUrl}`
+      processed: completedAttempts,
+      lastMessage: `Done (${completedAttempts}/${Math.min(targetLimit, queue.length)}): ${product.title || effectiveUrl}`
     });
 
     await randomHumanDelay();
@@ -291,8 +384,8 @@ async function runQueueLoop(queue, apiKey) {
     paused: false,
     pausedForChallenge: false,
     currentUrl: "",
-    processed: queue.length,
-    lastMessage: `Completed batch (${queue.length} URLs processed).`
+    processed: completedAttempts,
+    lastMessage: `Completed batch (${completedAttempts} product(s) processed).`
   });
 }
 
@@ -311,10 +404,11 @@ async function startOrResume({ apiKey, limit, includeExtras, isResume }) {
   }
   const payload = await resp.json();
   const apiProducts = payload.data || [];
-  const extraUrls = includeExtras ? EXTRA_BOOM_URLS : [];
-  const queue = AudiovideoLib.buildQueue(apiProducts, extraUrls, progressMap, limit, !isResume);
+  const extraItems = includeExtras ? EXTRA_BOOM_ITEMS : [];
+  // Fetch full un-limited queue so transient tab errors don't consume the limit
+  const fullQueue = AudiovideoLib.buildQueue(apiProducts, extraItems, progressMap, 0, !isResume);
 
-  if (queue.length === 0) {
+  if (fullQueue.length === 0) {
     await updateStatus({
       running: false,
       paused: false,
@@ -325,16 +419,17 @@ async function startOrResume({ apiKey, limit, includeExtras, isResume }) {
     return;
   }
 
+  const targetTotal = typeof limit === "number" && limit > 0 ? Math.min(limit, fullQueue.length) : fullQueue.length;
   await updateStatus({
     running: true,
     paused: false,
     pausedForChallenge: false,
-    total: queue.length,
+    total: targetTotal,
     processed: 0,
-    lastMessage: `Starting ${queue.length} product(s)...`
+    lastMessage: `Starting ${targetTotal} product(s)...`
   });
 
-  runQueueLoop(queue, apiKey);
+  runQueueLoop(fullQueue, apiKey, limit);
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

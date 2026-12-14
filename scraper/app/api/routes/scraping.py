@@ -79,6 +79,7 @@ class SnapshotAndScrapePayload(BaseModel):
     url: str = Field(..., description="Target Audiovideo.lt URL", json_schema_extra={"example": "https://www.audiovideo.lt/automobiliu-garso-aparatura/garso-izoliacija/standartplast-stp-black-silver-bulk-pack.html"})
     html_content: Optional[str] = Field(None, description="Optional raw HTML content. If supplied, saves directly to disk snapshot and parses without network call.", json_schema_extra={"example": None})
     force_refresh: bool = Field(False, description="If True, bypasses local disk snapshot cache and performs new fetch/save.")
+    product_id: Optional[int] = Field(None, description="Optional existing product ID to update directly, preventing canonical-URL duplicates.")
 
     model_config = {"json_schema_extra": {
         "example": {
@@ -332,7 +333,9 @@ def snapshot_and_scrape(
                 detail={"code": "PARSE_ERROR", "message": "Could not extract product details from saved HTML."}
             )
 
-        prod, is_new = ProductRepository.upsert_product(db, prod_create)
+        prod, is_new = ProductRepository.upsert_product(
+            db, prod_create, target_product_id=payload.product_id
+        )
         db.commit()
         db.refresh(prod)
 
