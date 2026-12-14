@@ -51,3 +51,30 @@ def test_products_category_filter_and_woocommerce_format(client, auth_headers):
     assert len(items) >= 1
     found = any(p["sku"] == "SP25A" for p in items)
     assert found
+
+
+def test_slug_deduplication_updates_existing_product(client, auth_headers):
+    """Test that canonical root URL updates existing category-prefixed product instead of duplicating."""
+    cat_prefixed = {
+        "canonical_url": "https://www.audiovideo.lt/automobiliu-garso-aparatura/garso-izoliacija/boom-20l-lipnus-akustinis-porolonas",
+        "title": "BOOM 10L",
+        "price": "5.00",
+        "is_complete": False
+    }
+    r1 = client.post("/api/v1/products", json=cat_prefixed, headers=auth_headers)
+    assert r1.status_code == 201
+    id1 = r1.json()["data"]["id"]
+
+    root_canonical = {
+        "canonical_url": "https://www.audiovideo.lt/boom-20l-lipnus-akustinis-porolonas",
+        "title": "BOOM 10L",
+        "description": "<p>Full description</p>",
+        "specifications": [{"label": "Storis", "value": "10 mm"}],
+        "is_complete": True
+    }
+    r2 = client.post("/api/v1/products", json=root_canonical, headers=auth_headers)
+    assert r2.status_code == 201
+    id2 = r2.json()["data"]["id"]
+    assert id2 == id1
+    assert r2.json()["data"]["description"] == "<p>Full description</p>"
+    assert len(r2.json()["data"]["specifications"]) == 1

@@ -51,6 +51,17 @@ class ProductRepository:
             if prod:
                 return prod
 
+            # 4. Trailing URL slug match (handles category-prefixed vs root canonical Magento URLs)
+            slug = canonical_url.rstrip("/").split("?")[0].split("/")[-1]
+            if slug and "." not in slug or (slug and slug.endswith(".html")):
+                candidates = list(
+                    db.execute(
+                        select(Product).where(Product.canonical_url.ilike(f"%/{slug}"))
+                    ).scalars().all()
+                )
+                if len(candidates) == 1:
+                    return candidates[0]
+
         return None
 
     @staticmethod
