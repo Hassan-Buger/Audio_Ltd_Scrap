@@ -332,6 +332,16 @@ def snapshot_and_scrape(
         or (url.endswith(".html") and not has_category_listing)
     )
 
+    if payload.product_id is not None and not is_product:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "NOT_A_PRODUCT_PAGE",
+                "message": "Target product_id supplied, but captured HTML is not a product detail page.",
+                "url": effective_url,
+            },
+        )
+
     if is_product:
         try:
             prod_create = extract_product_detail(html, effective_url)

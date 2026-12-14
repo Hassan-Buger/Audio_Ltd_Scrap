@@ -430,7 +430,16 @@ async function runQueueLoop(queue, apiKey, limit) {
     }
 
     const snapInfo = (snapshotData && snapshotData.data) || {};
-    const product = snapInfo.product || {};
+    if (snapInfo.page_type !== "product" || !snapInfo.product) {
+      completedAttempts++;
+      await recordProgress(url, "snapshot-failed", `Expected product page, got ${snapInfo.page_type || "unknown"}`, {
+        httpStatus: snapStatus,
+        effectiveUrl
+      });
+      await randomHumanDelay();
+      continue;
+    }
+    const product = snapInfo.product;
     const returnedId = product.id ?? qItem.id ?? null;
     const isNewProduct = Boolean(snapInfo.is_new_product);
     const specificationsCount = product.specifications_count ?? (product.specifications ? product.specifications.length : 0);

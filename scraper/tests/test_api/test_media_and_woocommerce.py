@@ -226,3 +226,19 @@ def test_snapshot_and_scrape_returns_422_instead_of_500_on_db_error(client, auth
     )
     assert resp.status_code == 422
     assert resp.json()["detail"]["code"] == "SNAPSHOT_INGEST_ERROR"
+
+
+def test_snapshot_with_product_id_rejects_category_listing(client, auth_headers):
+    """Ensure passing product_id never falls through to category_listing and inflates products/categories."""
+    listing_html = """<!DOCTYPE html><html><body>
+      <div class="category-products"><ul class="products-grid">
+        <li class="item"><a href="https://www.audiovideo.lt/some-new-item">New Item</a><span class="price">10,00 €</span></li>
+      </ul></div>
+    </body></html>"""
+    resp = client.post(
+        "/api/v1/scraping/snapshot-and-scrape",
+        json={"url": "https://www.audiovideo.lt/catalogsearch/result/?q=test", "html_content": listing_html, "product_id": 138, "force_refresh": True},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["code"] == "NOT_A_PRODUCT_PAGE"
