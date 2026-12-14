@@ -175,3 +175,54 @@ def test_product_page_with_related_products_grid_and_out_of_stock(client, auth_h
     assert data["product"]["in_stock"] is False
     assert data["product"]["specifications_count"] >= 2
     assert "Matmenys" in data["product"]["description"]
+
+
+def test_hertz_audison_edge_fields_and_spec_bounds(client, auth_headers):
+    """Ensure ®/NUL characters, oversized spec units (>50 chars), and huge numeric values do not 500 PostgreSQL."""
+    long_label = "Specifikacija " + ("X" * 280)
+    long_unit_val = "160 W RMS / 320 W Peak, 93 dB, 4 Ohm, 60-21000 Hz, gylis 58 mm su apsauginėmis grotelėmis ir filtru"
+    html_hertz = f"""<!DOCTYPE html><html><head>
+      <link rel="canonical" href="https://www.audiovideo.lt/hertz-uno-x-130-test" />
+    </head><body>
+      <div class="product-view">
+        <h1>Hertz® UNO X 130\x00 • Koaksialiniai garsiakalbiai</h1>
+        <span class="price">58,00 €</span>
+        <div class="box-description"><div class="std"><p>Garsus\x00 Hertz® garsiakalbis automobiliui.</p></div></div>
+        <table id="product-attribute-specs-table" class="data-table spec-table">
+          <tr><th>{long_label}</th><td>{long_unit_val}</td></tr>
+          <tr><th>Dažnis</th><td>1234567890 Hz</td></tr>
+        </table>
+      </div>
+    </body></html>"""
+    resp = client.post(
+        "/api/v1/scraping/snapshot-and-scrape",
+        json={"url": "https://www.audiovideo.lt/hertz-uno-x-130-test", "html_content": html_hertz, "force_refresh": True},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200
+    product = resp.json()["data"]["product"]
+    assert "\x00" not in product["title"]
+    assert product["specifications_count"] == 2
+    for spec in product["specifications"]:
+        assert len(spec["label"]) <= 255
+        if spec["unit"] is not None:
+            assert len(spec["unit"]) <= 50
+
+
+def test_snapshot_and_scrape_returns_422_instead_of_500_on_db_error(client, auth_headers, monkeypatch):
+    """Ensure an unexpected DB error during single-product snapshot upsert returns structured 422, never 500."""
+    from sqlalchemy.exc import SQLAlchemyError
+    from app.database.repositories.product_repo import ProductRepository
+
+    def _boom(*args, **kwargs):
+        raise SQLAlchemyError("simulated postgres constraint failure")
+
+    monkeypatch.setattr(ProductRepository, "upsert_product", staticmethod(_boom))
+    html = """<!DOCTYPE html><html><body><div class="product-view"><h1>Audison TH uno</h1><span class="price">2685,00 €</span></div></body></html>"""
+    resp = client.post(
+        "/api/v1/scraping/snapshot-and-scrape",
+        json={"url": "https://www.audiovideo.lt/audison-th-uno-test", "html_content": html, "force_refresh": True},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["code"] == "SNAPSHOT_INGEST_ERROR"

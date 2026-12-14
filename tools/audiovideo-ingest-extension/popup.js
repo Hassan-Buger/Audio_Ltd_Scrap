@@ -9,18 +9,22 @@ function getConfig() {
   return {
     apiKey: document.getElementById("apiKey").value.trim(),
     limit: parseLimit(document.getElementById("limit").value),
+    targetIds: document.getElementById("targetIds").value.trim(),
     includeExtras: document.getElementById("includeExtras").checked
   };
 }
 
 function render() {
-  chrome.storage.local.get(["apiKey", "limit", "includeExtras", "runtimeState", "progressMap"], (res) => {
+  chrome.storage.local.get(["apiKey", "limit", "targetIds", "includeExtras", "runtimeState", "progressMap"], (res) => {
     if (!configHydrated) {
       if (res.apiKey && !document.getElementById("apiKey").value) {
         document.getElementById("apiKey").value = res.apiKey;
       }
       if (typeof res.limit === "number") {
         document.getElementById("limit").value = String(res.limit);
+      }
+      if (typeof res.targetIds === "string") {
+        document.getElementById("targetIds").value = res.targetIds;
       }
       if (typeof res.includeExtras === "boolean") {
         document.getElementById("includeExtras").checked = res.includeExtras;
@@ -58,6 +62,10 @@ document.getElementById("limit").addEventListener("input", (e) => {
   const raw = String(e.target.value ?? "").trim();
   if (raw === "") return;
   chrome.storage.local.set({ limit: parseLimit(raw) });
+});
+
+document.getElementById("targetIds").addEventListener("input", (e) => {
+  chrome.storage.local.set({ targetIds: String(e.target.value ?? "").trim() });
 });
 
 document.getElementById("includeExtras").addEventListener("change", (e) => {

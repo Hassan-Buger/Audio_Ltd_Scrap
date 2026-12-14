@@ -104,6 +104,30 @@ class ProductRepository:
         return None
 
     @staticmethod
+    @staticmethod
+    def _bound_str(value: Optional[str], max_len: int) -> Optional[str]:
+        """Strip NUL bytes and enforce PostgreSQL String(N) column length."""
+        if value is None:
+            return None
+        cleaned = value.replace("\x00", "").strip()
+        if not cleaned:
+            return None
+        return cleaned[:max_len]
+
+    @staticmethod
+    def _bound_decimal(value: Optional[Decimal], max_abs: Decimal) -> Optional[Decimal]:
+        """Ensure Decimal fits PostgreSQL Numeric(precision, scale) bounds."""
+        if value is None:
+            return None
+        try:
+            d = Decimal(value)
+            if not d.is_finite() or abs(d) >= max_abs:
+                return None
+            return d
+        except Exception:
+            return None
+
+    @staticmethod
     def upsert_product(
         db: Session,
         data: ProductCreate,
@@ -114,58 +138,70 @@ class ProductRepository:
         Returns: (product, is_new)
         """
         now = datetime.now(timezone.utc)
+        canon_url = ProductRepository._bound_str(data.canonical_url, 1024) or ""
+        title = ProductRepository._bound_str(data.title, 512) or ""
+        sku = ProductRepository._bound_str(data.sku, 100)
+        ean = ProductRepository._bound_str(data.ean, 100)
+        model = ProductRepository._bound_str(data.model, 100)
+        brand_name = ProductRepository._bound_str(data.brand_name, 255)
+        currency = ProductRepository._bound_str(data.currency, 3) or "EUR"
+        availability = ProductRepository._bound_str(data.availability, 255)
+        description = data.description.replace("\x00", "") if data.description else None
+        price = ProductRepository._bound_decimal(data.price, Decimal("100000000"))
+        regular_price = ProductRepository._bound_decimal(data.regular_price, Decimal("100000000"))
+
         existing = ProductRepository.find_existing_product(
             db,
-            canonical_url=data.canonical_url,
-            sku=data.sku,
-            ean=data.ean,
-            brand_name=data.brand_name,
+            canonical_url=canon_url,
+            sku=sku,
+            ean=ean,
+            brand_name=brand_name,
             target_product_id=target_product_id
         )
 
         is_new = False
         if existing:
             prod = existing
-            if data.canonical_url and prod.canonical_url != data.canonical_url:
+            if canon_url and prod.canonical_url != canon_url:
                 collision = db.execute(
                     select(Product).where(
-                        and_(Product.canonical_url == data.canonical_url, Product.id != prod.id)
+                        and_(Product.canonical_url == canon_url, Product.id != prod.id)
                     )
                 ).scalar_one_or_none()
                 if not collision:
-                    prod.canonical_url = data.canonical_url
+                    prod.canonical_url = canon_url
             # Update mutable fields without overwriting non-null values with null
-            if data.title and not prod.title:
-                prod.title = data.title
-            if data.sku and not prod.sku:
-                prod.sku = data.sku
-            if data.ean and not prod.ean:
-                prod.ean = data.ean
-            if data.model and not prod.model:
-                prod.model = data.model
-            if data.brand_name and not prod.brand_name:
-                prod.brand_name = data.brand_name
-            if data.description:
-                if not prod.description or len(data.description) > len(prod.description or ""):
-                    prod.description = data.description
+            if title and not prod.title:
+                prod.title = title
+            if sku and not prod.sku:
+                prod.sku = sku
+            if ean and not prod.ean:
+                prod.ean = ean
+            if model and not prod.model:
+                prod.model = model
+            if brand_name and not prod.brand_name:
+                prod.brand_name = brand_name
+            if description:
+                if not prod.description or len(description) > len(prod.description or ""):
+                    prod.description = description
             if data.images and (not prod.images or len(data.images) > len(prod.images or [])):
                 prod.images = data.images
 
             # Check price change for history
-            if data.price is not None and prod.price != data.price:
+            if price is not None and prod.price != price:
                 history = PriceHistory(
                     product_id=prod.id,
-                    price=data.price,
-                    regular_price=data.regular_price,
-                    currency=data.currency,
+                    price=price,
+                    regular_price=regular_price,
+                    currency=currency,
                     observed_at=now
                 )
                 db.add(history)
-                prod.price = data.price
-                prod.regular_price = data.regular_price
+                prod.price = price
+                prod.regular_price = regular_price
 
-            if data.availability is not None:
-                prod.availability = data.availability
+            if availability is not None:
+                prod.availability = availability
             if data.in_stock is not None:
                 prod.in_stock = data.in_stock
 
@@ -178,19 +214,19 @@ class ProductRepository:
         else:
             is_new = True
             prod = Product(
-                canonical_url=data.canonical_url,
-                title=data.title,
-                sku=data.sku,
-                ean=data.ean,
-                model=data.model,
+                canonical_url=canon_url,
+                title=title,
+                sku=sku,
+                ean=ean,
+                model=model,
                 manufacturer_id=data.manufacturer_id,
-                brand_name=data.brand_name,
-                price=data.price,
-                regular_price=data.regular_price,
-                currency=data.currency,
-                availability=data.availability,
+                brand_name=brand_name,
+                price=price,
+                regular_price=regular_price,
+                currency=currency,
+                availability=availability,
                 in_stock=data.in_stock,
-                description=data.description,
+                description=description,
                 images=data.images,
                 is_complete=data.is_complete,
                 created_at=now,
@@ -200,12 +236,12 @@ class ProductRepository:
             db.flush()
 
             # Record initial price in history if price exists
-            if data.price is not None:
+            if price is not None:
                 history = PriceHistory(
                     product_id=prod.id,
-                    price=data.price,
-                    regular_price=data.regular_price,
-                    currency=data.currency,
+                    price=price,
+                    regular_price=regular_price,
+                    currency=currency,
                     observed_at=now
                 )
                 db.add(history)
@@ -220,7 +256,7 @@ class ProductRepository:
                 man.product_count_observed += 1
 
         # Add ProductSource provenance
-        source_url = data.source_url or data.canonical_url
+        source_url = ProductRepository._bound_str(data.source_url or canon_url, 2048) or canon_url
         existing_src = db.execute(
             select(ProductSource).where(
                 and_(ProductSource.product_id == prod.id, ProductSource.source_url == source_url)
@@ -256,14 +292,18 @@ class ProductRepository:
         # Add/update specifications
         existing_specs = {s.label.lower(): s for s in prod.specifications}
         for item in data.specifications:
-            lbl_lower = item.label.lower()
+            spec_label = ProductRepository._bound_str(item.label, 255)
+            spec_value = item.value.replace("\x00", "") if item.value else ""
+            if not spec_label or not spec_value:
+                continue
+            lbl_lower = spec_label.lower()
             if lbl_lower not in existing_specs:
                 spec = ProductSpecification(
                     product_id=prod.id,
-                    label=item.label,
-                    value=item.value,
-                    numeric_value=item.numeric_value,
-                    unit=item.unit
+                    label=spec_label,
+                    value=spec_value,
+                    numeric_value=ProductRepository._bound_decimal(item.numeric_value, Decimal("100000000")),
+                    unit=ProductRepository._bound_str(item.unit, 50)
                 )
                 db.add(spec)
                 existing_specs[lbl_lower] = spec

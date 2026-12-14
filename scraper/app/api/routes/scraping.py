@@ -1,4 +1,5 @@
 """Scraping control and dispatch API endpoints."""
+import logging
 from pathlib import Path
 from typing import List, Optional
 from urllib.parse import quote_plus
@@ -6,6 +7,7 @@ import httpx
 from bs4 import BeautifulSoup
 from fastapi import APIRouter, Depends, Query, HTTPException, status, BackgroundTasks, UploadFile, File, Form
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from app.config import settings
 from app.api.dependencies import get_db, verify_api_key
@@ -331,18 +333,32 @@ def snapshot_and_scrape(
     )
 
     if is_product:
-        prod_create = extract_product_detail(html, effective_url)
-        if not prod_create or not prod_create.title:
+        try:
+            prod_create = extract_product_detail(html, effective_url)
+            if not prod_create or not prod_create.title:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail={"code": "PARSE_ERROR", "message": "Could not extract product details from saved HTML."}
+                )
+
+            prod, is_new = ProductRepository.upsert_product(
+                db, prod_create, target_product_id=payload.product_id
+            )
+            db.commit()
+            db.refresh(prod)
+        except HTTPException:
+            raise
+        except (ValueError, SQLAlchemyError, Exception) as exc:
+            db.rollback()
+            logging.getLogger(__name__).exception("Snapshot ingest failed for %s", effective_url)
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail={"code": "PARSE_ERROR", "message": "Could not extract product details from saved HTML."}
+                detail={
+                    "code": "SNAPSHOT_INGEST_ERROR",
+                    "message": f"Failed to extract or persist product snapshot: {exc}",
+                    "url": effective_url,
+                },
             )
-
-        prod, is_new = ProductRepository.upsert_product(
-            db, prod_create, target_product_id=payload.product_id
-        )
-        db.commit()
-        db.refresh(prod)
 
         return APIResponse(
             success=True,

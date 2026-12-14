@@ -5,10 +5,10 @@ from typing import Optional, Tuple
 
 
 def clean_text(text: Optional[str]) -> Optional[str]:
-    """Strip extra whitespace and normalize text."""
+    """Strip NUL bytes, extra whitespace, and normalize text."""
     if not text:
         return None
-    cleaned = re.sub(r"\s+", " ", text).strip()
+    cleaned = re.sub(r"\s+", " ", text.replace("\x00", "")).strip()
     return cleaned if cleaned else None
 
 
@@ -49,6 +49,8 @@ def parse_price(price_str: Optional[str]) -> Tuple[Optional[Decimal], str]:
 
     try:
         val = Decimal(raw_num)
+        if not val.is_finite() or abs(val) >= Decimal("100000000"):
+            return None, currency
         return val, currency
     except InvalidOperation:
         return None, currency
@@ -69,8 +71,12 @@ def parse_specification_value(raw_val: str) -> Tuple[str, Optional[Decimal], Opt
     if match:
         num_str = match.group(1).replace(",", ".")
         unit_str = match.group(2).strip() if match.group(2) else None
+        if unit_str and len(unit_str) > 50:
+            unit_str = unit_str.split()[0][:50].strip() or None
         try:
             num = Decimal(num_str)
+            if not num.is_finite() or abs(num) >= Decimal("100000000"):
+                return cleaned, None, None
             return cleaned, num, unit_str
         except InvalidOperation:
             pass

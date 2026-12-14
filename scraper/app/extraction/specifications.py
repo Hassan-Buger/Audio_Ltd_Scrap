@@ -33,7 +33,7 @@ def extract_specifications(soup: BeautifulSoup) -> List[SpecificationItem]:
                     th, td = cells[0], cells[1]
 
             if th and td:
-                lbl = clean_text(th.get_text())
+                lbl = (clean_text(th.get_text()) or "")[:255].strip()
                 raw_val = clean_text(td.get_text())
                 if lbl and raw_val and lbl.lower() not in seen_labels:
                     seen_labels.add(lbl.lower())
@@ -51,7 +51,7 @@ def extract_specifications(soup: BeautifulSoup) -> List[SpecificationItem]:
         dts = dl.find_all("dt")
         dds = dl.find_all("dd")
         for dt, dd in zip(dts, dds):
-            lbl = clean_text(dt.get_text())
+            lbl = (clean_text(dt.get_text()) or "")[:255].strip()
             raw_val = clean_text(dd.get_text())
             if lbl and raw_val and lbl.lower() not in seen_labels:
                 seen_labels.add(lbl.lower())
@@ -75,7 +75,7 @@ def extract_specifications(soup: BeautifulSoup) -> List[SpecificationItem]:
                     text = clean_text(line)
                     if text and ":" in text:
                         parts = text.split(":", 1)
-                        lbl = clean_text(parts[0])
+                        lbl = (clean_text(parts[0]) or "")[:255].strip()
                         raw_val = clean_text(parts[1])
                         if lbl and raw_val and 2 <= len(lbl) < 60 and lbl.lower() not in seen_labels:
                             seen_labels.add(lbl.lower())

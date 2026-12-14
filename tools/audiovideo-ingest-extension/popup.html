@@ -7,7 +7,7 @@
     body { font-family: system-ui, sans-serif; width: 340px; margin: 14px; background: #0f172a; color: #e2e8f0; }
     h3 { margin: 0 0 10px; font-size: 15px; }
     label { display: block; font-size: 12px; color: #94a3b8; margin-top: 8px; }
-    input[type="password"], input[type="number"] {
+    input[type="password"], input[type="number"], input[type="text"] {
       width: 100%; box-sizing: border-box; padding: 6px 8px; margin-top: 4px;
       background: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 5px;
     }
@@ -32,6 +32,9 @@
   </label>
   <label>Limit (e.g. 3 for test, 0 = all)
     <input id="limit" type="number" min="0" value="3" />
+  </label>
+  <label>Target Product IDs (optional, e.g. 53,59,65,66,97,138)
+    <input id="targetIds" type="text" placeholder="Leave blank for all incomplete" />
   </label>
   <label class="chk">
     <input id="includeExtras" type="checkbox" checked />

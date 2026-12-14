@@ -149,7 +149,10 @@ async function navigateAndCapture(tabId, url, timeoutMs = 18000) {
     if (
       AudiovideoLib.isChallengeHtml(lastHtml) ||
       AudiovideoLib.is404Html(lastHtml) ||
-      AudiovideoLib.hasProductMarkers(lastHtml)
+      AudiovideoLib.hasProductMarkers(lastHtml) ||
+      (url.includes("catalogsearch/result") &&
+        payload.readyState === "complete" &&
+        /products-grid|products-list|note-msg|search-results/i.test(lastHtml))
     ) {
       return { transientError: null, retries: navRes.retries, html: lastHtml };
     }
@@ -316,9 +319,53 @@ async function runQueueLoop(queue, apiKey, limit) {
         }
       }
 
+      if ((AudiovideoLib.is404Html(html) || !AudiovideoLib.hasProductMarkers(html)) && qItem.title) {
+        const searchQuery = qItem.title.split(/\s+/).slice(0, 4).join(" ");
+        const searchUrl = `https://www.audiovideo.lt/catalogsearch/result/?q=${encodeURIComponent(searchQuery)}`;
+        await updateStatus({ lastMessage: `404 fallback: searching store for "${searchQuery}"` });
+        await randomHumanDelay();
+        const searchCap = await navigateAndCapture(tabId, searchUrl);
+        if (searchCap.transientError) {
+          await recordProgress(url, "transient-error", searchCap.transientError, { retries: searchCap.retries });
+          continue;
+        }
+        if (AudiovideoLib.isChallengeHtml(searchCap.html)) {
+          await recordProgress(url, "challenge-paused", "Cloudflare verification on search fallback");
+          await updateStatus({
+            running: false,
+            paused: true,
+            pausedForChallenge: true,
+            lastMessage: "Cloudflare verification shown in tab. Complete it, then click Resume."
+          });
+          return;
+        }
+        const matchedUrl = AudiovideoLib.pickSearchResultUrl(searchCap.html, qItem.title);
+        if (matchedUrl) {
+          await updateStatus({ lastMessage: `Found via search: ${matchedUrl}` });
+          await randomHumanDelay();
+          const matchCap = await navigateAndCapture(tabId, matchedUrl);
+          if (matchCap.transientError) {
+            await recordProgress(url, "transient-error", matchCap.transientError, { retries: matchCap.retries });
+            continue;
+          }
+          html = matchCap.html;
+          effectiveUrl = matchedUrl;
+          if (AudiovideoLib.isChallengeHtml(html)) {
+            await recordProgress(url, "challenge-paused", "Cloudflare verification on search result");
+            await updateStatus({
+              running: false,
+              paused: true,
+              pausedForChallenge: true,
+              lastMessage: "Cloudflare verification shown in tab. Complete it, then click Resume."
+            });
+            return;
+          }
+        }
+      }
+
       if (AudiovideoLib.is404Html(html) || !AudiovideoLib.hasProductMarkers(html)) {
         completedAttempts++;
-        await recordProgress(url, "404", "Not found (category + root slug)");
+        await recordProgress(url, "404", "Not found (category + root slug + search)");
         await randomHumanDelay();
         continue;
       }
@@ -500,12 +547,12 @@ async function runQueueLoop(queue, apiKey, limit) {
   });
 }
 
-async function startOrResume({ apiKey, limit, includeExtras, isResume }) {
+async function startOrResume({ apiKey, limit, targetIds, includeExtras, isResume }) {
   if (!apiKey) {
     await updateStatus({ lastMessage: "Enter your Railway API key first." });
     return;
   }
-  await setStorage({ apiKey, limit, includeExtras });
+  await setStorage({ apiKey, limit, targetIds: targetIds || "", includeExtras });
 
   const initialStats = await fetchRailwayStats();
   await setStorage({ initialStats, finalStats: null });
@@ -519,8 +566,9 @@ async function startOrResume({ apiKey, limit, includeExtras, isResume }) {
   const payload = await resp.json();
   const apiProducts = payload.data || [];
   const extraItems = includeExtras ? EXTRA_BOOM_ITEMS : [];
+  const parsedTargetIds = AudiovideoLib.parseTargetIds(targetIds);
   // Fetch full un-limited queue so transient tab errors don't consume the limit
-  const fullQueue = AudiovideoLib.buildQueue(apiProducts, extraItems, progressMap, 0, !isResume);
+  const fullQueue = AudiovideoLib.buildQueue(apiProducts, extraItems, progressMap, 0, !isResume, parsedTargetIds);
 
   if (fullQueue.length === 0) {
     await updateStatus({

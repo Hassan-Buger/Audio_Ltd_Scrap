@@ -161,10 +161,42 @@
     return true;
   }
 
-  function buildQueue(apiProducts, extraItems, progressMap, limit, forceExtra) {
+  function parseTargetIds(raw) {
+    if (!raw) return [];
+    const nums = String(raw)
+      .split(/[\s,;]+/)
+      .map((s) => parseInt(s.trim(), 10))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    return [...new Set(nums)];
+  }
+
+  function pickSearchResultUrl(searchHtml, queuedTitle) {
+    if (!searchHtml || !queuedTitle) return null;
+    const candidates = [];
+    const re = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    let m;
+    while ((m = re.exec(searchHtml)) !== null) {
+      const href = (m[1] || "").trim();
+      const text = (m[2] || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      if (!href || href.startsWith("#") || href.startsWith("javascript:")) continue;
+      if (/\/(catalogsearch|customer|checkout|wishlist|contacts|newsletter)\b/i.test(href)) continue;
+      if (!/^https?:\/\/(www\.)?audiovideo\.lt\//i.test(href)) continue;
+      const slugText = href.split("?")[0].split("/").pop().replace(/-/g, " ");
+      const combined = `${text} ${slugText}`.trim();
+      if (hasTitleTokenOverlap(queuedTitle, combined)) {
+        candidates.push({ href, score: text.length > 0 ? 2 : 1 });
+      }
+    }
+    if (candidates.length === 0) return null;
+    candidates.sort((a, b) => b.score - a.score);
+    return candidates[0].href;
+  }
+
+  function buildQueue(apiProducts, extraItems, progressMap, limit, forceExtra, targetIds) {
     const queue = [];
     const seenUrls = new Set();
     const seenIds = new Set();
+    const targetIdSet = Array.isArray(targetIds) && targetIds.length > 0 ? new Set(targetIds) : null;
     const extraById = new Map();
     const extraByUrl = new Set();
     for (const ex of extraItems || []) {
@@ -175,11 +207,12 @@
     }
     const prog = progressMap || {};
 
-    // Add extra items first (e.g. BOOM 10 ID 2 and BOOM 10L ID 5)
+    // Add extra items first (e.g. BOOM 10 ID 2 and BOOM 10L ID 5) unless scoped to specific targetIds
     for (const ex of extraItems || []) {
       const item = typeof ex === "string" ? { id: null, url: ex, title: "" } : ex;
       if (!item || !item.url || seenUrls.has(item.url)) continue;
-      if (!forceExtra && prog[item.url] && prog[item.url].status === "success") continue;
+      if (targetIdSet && (!item.id || !targetIdSet.has(item.id))) continue;
+      if (!targetIdSet && !forceExtra && prog[item.url] && prog[item.url].status === "success") continue;
       seenUrls.add(item.url);
       if (item.id) seenIds.add(item.id);
       queue.push({ id: item.id || null, url: item.url, title: item.title || "" });
@@ -192,12 +225,16 @@
         continue;
       }
       if (item.id && seenIds.has(item.id)) continue;
-      const isExtra = (item.id && extraById.has(item.id)) || extraByUrl.has(u);
-      if (item.is_complete && !isExtra) {
-        continue;
-      }
-      if (prog[u] && prog[u].status === "success" && !isExtra) {
-        continue;
+      if (targetIdSet) {
+        if (!item.id || !targetIdSet.has(item.id)) continue;
+      } else {
+        const isExtra = (item.id && extraById.has(item.id)) || extraByUrl.has(u);
+        if (item.is_complete && !isExtra) {
+          continue;
+        }
+        if (prog[u] && prog[u].status === "success" && !isExtra) {
+          continue;
+        }
       }
       if (!seenUrls.has(u)) {
         seenUrls.add(u);
@@ -239,6 +276,8 @@
     dedupeImageUrls,
     extractTitleFromHtml,
     hasTitleTokenOverlap,
+    parseTargetIds,
+    pickSearchResultUrl,
     buildQueue,
     retryTabOp
   };

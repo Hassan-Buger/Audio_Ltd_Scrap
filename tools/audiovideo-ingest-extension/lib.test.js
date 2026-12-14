@@ -104,3 +104,32 @@ test("hasTitleTokenOverlap flags 2mm vs 1.5mm mismatch", () => {
     true
   );
 });
+
+test("parseTargetIds and buildQueue scope strictly to targetIds", () => {
+  const ids = lib.parseTargetIds("53, 59; 65 66,97,138,53");
+  assert.deepEqual(ids, [53, 59, 65, 66, 97, 138]);
+  const api = [
+    { id: 2, canonical_url: "https://www.audiovideo.lt/boom-10", title: "BOOM 10", is_complete: true },
+    { id: 53, canonical_url: "https://www.audiovideo.lt/hertz-uno-x-130", title: "Hertz UNO X 130", is_complete: false },
+    { id: 138, canonical_url: "https://www.audiovideo.lt/helix-dsp-mini", title: "Bass Habit Elite E28DSP", is_complete: false }
+  ];
+  const extras = [{ id: 2, url: "https://www.audiovideo.lt/boom-10", title: "BOOM 10" }];
+  const prog = { "https://www.audiovideo.lt/hertz-uno-x-130": { status: "snapshot-failed" } };
+  const q = lib.buildQueue(api, extras, prog, 0, true, ids);
+  assert.deepEqual(
+    q.map((x) => x.id),
+    [53, 138]
+  );
+});
+
+test("pickSearchResultUrl finds matching product URL from catalogsearch HTML", () => {
+  const html = `
+    <a href="https://www.audiovideo.lt/catalogsearch/result/?q=bass">Search</a>
+    <a href="https://www.audiovideo.lt/helix-dsp-mini-procesorius">Helix DSP Mini</a>
+    <a href="https://www.audiovideo.lt/bass-habit-elite-e28dsp-procesorius">Bass Habit Elite E28DSP procesorius</a>
+  `;
+  assert.equal(
+    lib.pickSearchResultUrl(html, "Bass Habit Elite E28DSP procesorius"),
+    "https://www.audiovideo.lt/bass-habit-elite-e28dsp-procesorius"
+  );
+});
