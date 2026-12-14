@@ -1,21 +1,31 @@
+let configHydrated = false;
+
+function parseLimit(raw) {
+  const n = parseInt(String(raw ?? "").trim(), 10);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
 function getConfig() {
   return {
     apiKey: document.getElementById("apiKey").value.trim(),
-    limit: parseInt(document.getElementById("limit").value || "0", 10),
+    limit: parseLimit(document.getElementById("limit").value),
     includeExtras: document.getElementById("includeExtras").checked
   };
 }
 
 function render() {
   chrome.storage.local.get(["apiKey", "limit", "includeExtras", "runtimeState", "progressMap"], (res) => {
-    if (res.apiKey && !document.getElementById("apiKey").value) {
-      document.getElementById("apiKey").value = res.apiKey;
-    }
-    if (typeof res.limit === "number") {
-      document.getElementById("limit").value = String(res.limit);
-    }
-    if (typeof res.includeExtras === "boolean") {
-      document.getElementById("includeExtras").checked = res.includeExtras;
+    if (!configHydrated) {
+      if (res.apiKey && !document.getElementById("apiKey").value) {
+        document.getElementById("apiKey").value = res.apiKey;
+      }
+      if (typeof res.limit === "number") {
+        document.getElementById("limit").value = String(res.limit);
+      }
+      if (typeof res.includeExtras === "boolean") {
+        document.getElementById("includeExtras").checked = res.includeExtras;
+      }
+      configHydrated = true;
     }
 
     const st = res.runtimeState || { lastMessage: "Idle", processed: 0, total: 0 };
@@ -44,6 +54,16 @@ document.getElementById("exportBtn").addEventListener("click", () => {
   });
 });
 
+document.getElementById("limit").addEventListener("input", (e) => {
+  const raw = String(e.target.value ?? "").trim();
+  if (raw === "") return;
+  chrome.storage.local.set({ limit: parseLimit(raw) });
+});
+
+document.getElementById("includeExtras").addEventListener("change", (e) => {
+  chrome.storage.local.set({ includeExtras: Boolean(e.target.checked) });
+});
+
 document.getElementById("startBtn").addEventListener("click", () => {
   chrome.runtime.sendMessage({ type: "START", ...getConfig() }, render);
 });
@@ -54,6 +74,7 @@ document.getElementById("resumeBtn").addEventListener("click", () => {
   chrome.runtime.sendMessage({ type: "RESUME", ...getConfig() }, render);
 });
 document.getElementById("resetBtn").addEventListener("click", () => {
+  configHydrated = false;
   chrome.runtime.sendMessage({ type: "RESET_PROGRESS" }, render);
 });
 
