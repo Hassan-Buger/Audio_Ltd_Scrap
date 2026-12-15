@@ -9,8 +9,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.database.session import init_db, SessionLocal
-from app.database.models.product import Product
-from sqlalchemy import update
+from app.database.models.product import Product, ProductSpecification
+from sqlalchemy import delete, func, update
 from app.api.routes import (
     health_router,
     products_router,
@@ -34,6 +34,12 @@ async def lifespan(app: FastAPI):
         init_db()
         with SessionLocal() as db:
             db.execute(update(Product).where(Product.sku == "LT355529917").values(sku=None))
+            db.execute(
+                delete(ProductSpecification).where(
+                    (func.lower(ProductSpecification.label).in_(["pvm kodas", "įmonės kodas", "imones kodas"]))
+                    | (ProductSpecification.value == "LT355529917")
+                )
+            )
             db.commit()
     except Exception as exc:
         logging.getLogger(__name__).error("Database init_db() failed on startup: %s", exc)

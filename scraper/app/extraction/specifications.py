@@ -67,6 +67,8 @@ def extract_specifications(soup: BeautifulSoup) -> List[SpecificationItem]:
     if not specs:
         descs = soup.find_all(class_=lambda c: c and any(k in str(c).lower() for k in ["description", "aprasymas", "product-info", "std"]))
         for desc in descs:
+            if desc.find_parent("footer") or desc.find_parent(class_=lambda c: c and "footer" in str(c).lower()):
+                continue
             candidates = [li.get_text("\n") for li in desc.find_all("li")]
             if not candidates:
                 candidates = desc.get_text("\n").splitlines()
@@ -77,7 +79,14 @@ def extract_specifications(soup: BeautifulSoup) -> List[SpecificationItem]:
                         parts = text.split(":", 1)
                         lbl = (clean_text(parts[0]) or "")[:255].strip()
                         raw_val = clean_text(parts[1])
-                        if lbl and raw_val and 2 <= len(lbl) < 60 and lbl.lower() not in seen_labels:
+                        if (
+                            lbl
+                            and raw_val
+                            and 2 <= len(lbl) < 60
+                            and lbl.lower() not in seen_labels
+                            and lbl.lower() not in ("pvm kodas", "įmonės kodas", "imones kodas")
+                            and raw_val.upper() != "LT355529917"
+                        ):
                             seen_labels.add(lbl.lower())
                             raw, num, unit = parse_specification_value(raw_val)
                             specs.append(SpecificationItem(

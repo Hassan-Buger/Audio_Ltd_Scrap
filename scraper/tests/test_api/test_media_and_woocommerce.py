@@ -296,7 +296,7 @@ def test_extract_sku_ignores_pvm_vat_code_and_clears_bogus_sku(client, auth_head
     """Ensure PVM kodas LT355529917 in footer is never extracted as SKU, and bogus SKU is cleared on re-ingest."""
     html_with_vat_only = """<!DOCTYPE html><html><body>
       <div class="product-view"><h1>Test Speaker No SKU</h1><span class="price">49,00 €</span></div>
-      <footer><p>PVM kodas: LT355529917</p></footer>
+      <footer><div class="std"><p>PVM kodas: LT355529917</p></div></footer>
     </body></html>"""
     r1 = client.post(
         "/api/v1/scraping/snapshot-and-scrape",
@@ -305,6 +305,7 @@ def test_extract_sku_ignores_pvm_vat_code_and_clears_bogus_sku(client, auth_head
     )
     assert r1.status_code == 200
     assert r1.json()["data"]["product"]["sku"] is None
+    assert r1.json()["data"]["product"]["specifications"] == []
 
     html_with_real_sku = """<!DOCTYPE html><html><body>
       <div class="product-view">
