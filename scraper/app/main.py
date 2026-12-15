@@ -8,7 +8,9 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.database.session import init_db
+from app.database.session import init_db, SessionLocal
+from app.database.models.product import Product
+from sqlalchemy import update
 from app.api.routes import (
     health_router,
     products_router,
@@ -30,6 +32,9 @@ async def lifespan(app: FastAPI):
     # Initialize database tables on startup without crashing the ASGI server on transient DB boot delays
     try:
         init_db()
+        with SessionLocal() as db:
+            db.execute(update(Product).where(Product.sku == "LT355529917").values(sku=None))
+            db.commit()
     except Exception as exc:
         logging.getLogger(__name__).error("Database init_db() failed on startup: %s", exc)
     yield

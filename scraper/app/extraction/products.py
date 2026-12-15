@@ -125,9 +125,10 @@ def _extract_from_json_ld(soup: BeautifulSoup, source_url: str) -> Optional[Dict
                     if isinstance(images, str):
                         images = [images]
 
+                    raw_sku = clean_text(item.get("sku"))
                     return {
                         "title": clean_text(item.get("name")),
-                        "sku": clean_text(item.get("sku")),
+                        "sku": raw_sku if _is_valid_product_sku(raw_sku) else None,
                         "ean": clean_text(item.get("gtin13") or item.get("gtin8") or item.get("gtin")),
                         "model": clean_text(item.get("model")),
                         "brand_name": clean_text(brand_name),
@@ -152,25 +153,45 @@ def _extract_title(soup: BeautifulSoup) -> Optional[str]:
     return clean_text(h1.get_text()) if h1 else None
 
 
+def _is_valid_product_sku(val: Optional[str]) -> bool:
+    """Reject company VAT numbers (e.g. PVM kodas LT355529917) and invalid placeholders."""
+    if not val:
+        return False
+    cleaned = val.strip()
+    if not cleaned or re.fullmatch(r"LT\d{9,12}", cleaned, re.IGNORECASE):
+        return False
+    return True
+
+
 def _extract_sku(soup: BeautifulSoup) -> Optional[str]:
-    # Look for [itemprop="sku"], .sku, or text matching Prekės kodas / Kodas
+    # Look for [itemprop="sku"], .sku, or text matching Prekės kodas / Kodas (excluding PVM/company VAT codes)
     sku_el = soup.find(attrs={"itemprop": "sku"})
     if not sku_el:
         sku_el = soup.find(class_=lambda c: c and "sku" in str(c).lower())
-    if sku_el:
+    if sku_el and not sku_el.find_parent("footer"):
         val = clean_text(sku_el.get_text())
-        if val:
+        if val and not re.search(r"(?:pvm|įmonės|imones)\s*kodas", val, re.IGNORECASE):
             # Strip prefixes like 'Kodas:', 'Prekės kodas:'
-            return re.sub(r"^(?:Prekės\s*kodas|Kodas|SKU)\s*[:.]?\s*", "", val, flags=re.IGNORECASE).strip()
+            candidate = re.sub(r"^(?:Prekės\s*kodas|Kodas|SKU)\s*[:.]?\s*", "", val, flags=re.IGNORECASE).strip()
+            if _is_valid_product_sku(candidate):
+                return candidate
 
-    # Search in text nodes
-    for text in soup.find_all(string=re.compile(r"(?:Prekės\s*kodas|Kodas|SKU)\s*:", re.IGNORECASE)):
+    # Search in text nodes, ignoring footer and PVM/company codes
+    for text in soup.find_all(string=re.compile(r"\b(?:Prekės\s*kodas|Kodas|SKU)\s*:", re.IGNORECASE)):
         parent = text.parent
+        if not parent or parent.find_parent("footer") or parent.find_parent(class_=lambda c: c and "footer" in str(c).lower()):
+            continue
         full_text = clean_text(parent.get_text())
         if full_text:
-            match = re.search(r"(?:Prekės\s*kodas|Kodas|SKU)\s*:\s*([A-Za-z0-9_-]+)", full_text, re.IGNORECASE)
+            match = re.search(
+                r"(?<!PVM\s)(?<!Įmonės\s)(?<!Imones\s)\b(?:Prekės\s*kodas|Kodas|SKU)\s*:\s*([A-Za-z0-9_-]+)",
+                full_text,
+                re.IGNORECASE,
+            )
             if match:
-                return match.group(1).strip()
+                candidate = match.group(1).strip()
+                if _is_valid_product_sku(candidate):
+                    return candidate
     return None
 
 

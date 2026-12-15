@@ -290,3 +290,34 @@ def test_gallery_image_upgrade_replaces_150x150_jsonld_thumbnail(client, auth_he
         "https://www.audiovideo.lt/media/catalog/product/cache/1/image/800x800/abc/s/p/speaker1.jpg",
         "https://www.audiovideo.lt/media/catalog/product/cache/1/image/800x800/abc/s/p/speaker2.jpg",
     ]
+
+
+def test_extract_sku_ignores_pvm_vat_code_and_clears_bogus_sku(client, auth_headers):
+    """Ensure PVM kodas LT355529917 in footer is never extracted as SKU, and bogus SKU is cleared on re-ingest."""
+    html_with_vat_only = """<!DOCTYPE html><html><body>
+      <div class="product-view"><h1>Test Speaker No SKU</h1><span class="price">49,00 €</span></div>
+      <footer><p>PVM kodas: LT355529917</p></footer>
+    </body></html>"""
+    r1 = client.post(
+        "/api/v1/scraping/snapshot-and-scrape",
+        json={"url": "https://www.audiovideo.lt/test-speaker-no-sku", "html_content": html_with_vat_only, "force_refresh": True},
+        headers=auth_headers,
+    )
+    assert r1.status_code == 200
+    assert r1.json()["data"]["product"]["sku"] is None
+
+    html_with_real_sku = """<!DOCTYPE html><html><body>
+      <div class="product-view">
+        <h1>Test Speaker With SKU</h1>
+        <span class="price">59,00 €</span>
+        <p>Prekės kodas: BH-SP25HT</p>
+      </div>
+      <footer><p>PVM kodas: LT355529917</p></footer>
+    </body></html>"""
+    r2 = client.post(
+        "/api/v1/scraping/snapshot-and-scrape",
+        json={"url": "https://www.audiovideo.lt/test-speaker-with-sku", "html_content": html_with_real_sku, "force_refresh": True},
+        headers=auth_headers,
+    )
+    assert r2.status_code == 200
+    assert r2.json()["data"]["product"]["sku"] == "BH-SP25HT"
