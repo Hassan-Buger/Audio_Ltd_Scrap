@@ -174,6 +174,14 @@ test("hasTitleTokenOverlap accepts LT queued vs EN loaded same-model titles and 
   );
   assert.equal(
     lib.hasTitleTokenOverlap(
+      "Hertz Dieci DCX 170.3, Koaksialiniai garsiakalbiai automobiliui 2vnt",
+      "Hertz Dieci DCX 170.3, Coaxial car speakers Mounting depth: 45mm, 93 dB | Price is for 2pcs.",
+      "https://www.audiovideo.lt/hertz-dieci-dcx-170-2-way-coaxial-speaker"
+    ),
+    true
+  );
+  assert.equal(
+    lib.hasTitleTokenOverlap(
       "Hertz UNO X 130 garsiakalbiai automobiliui koaksialiniai",
       "Hertz UNO K 165 Component Speakers",
       "https://www.audiovideo.lt/gamintojai/hertz/hertz-uno-k-165-garsiakalbiai-automobiliui-komponentiniai"

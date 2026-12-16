@@ -147,9 +147,9 @@
   function extractModelTokens(text) {
     if (!text) return [];
     const tokens = (text.toLowerCase().match(/[a-z0-9]+/g) || []);
-    // Model identifiers contain both letters and digits (e.g., e28dsp, p84dsp, se200m),
-    // excluding pure unit/spec tokens like 10hz, 23khz, 1db, 4ohm, 2mm, 100w.
-    return tokens.filter((t) => /^(?=.*[a-z])(?=.*\d)[a-z0-9]{3,}$/.test(t) && !/^\d+(hz|khz|db|w|rms|max|mm|cm|m|v|a|ohm|ohms)$/.test(t));
+    // Model identifiers start with a letter and contain digits (e.g., e28dsp, p84dsp, se200m),
+    // which naturally excludes quantity/unit tokens like 2vnt, 2pcs, 45mm, 10hz, 1db, 100w.
+    return tokens.filter((t) => /^[a-z](?=.*\d)[a-z0-9]{2,}$/.test(t));
   }
 
   function hasTitleTokenOverlap(queuedTitle, loadedTitle, loadedUrl = "") {
