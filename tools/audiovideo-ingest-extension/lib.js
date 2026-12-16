@@ -152,25 +152,44 @@
     return tokens.filter((t) => /^(?=.*[a-z])(?=.*\d)[a-z0-9]{3,}$/.test(t) && !/^\d+(hz|khz|db|w|rms|max|mm|cm|m|v|a|ohm|ohms)$/.test(t));
   }
 
-  function hasTitleTokenOverlap(queuedTitle, loadedTitle) {
+  function hasTitleTokenOverlap(queuedTitle, loadedTitle, loadedUrl = "") {
     if (!queuedTitle || !loadedTitle) return true;
     const stop = new Set(["ir", "su", "be", "ar", "už", "jei", "nemokamas", "pristatymas", "audiovideo", "lt", "kaina", "vnt", "lapas", "eur"]);
     const tokenize = (s) =>
       (s.toLowerCase().match(/[a-z0-9ąčęėįšųūž]{2,}/g) || []).filter((t) => !stop.has(t));
+    let slugText = "";
+    if (loadedUrl) {
+      try {
+        slugText = new URL(loadedUrl).pathname.split("/").filter(Boolean).pop().replace(/-/g, " ");
+      } catch {
+        slugText = String(loadedUrl).split("?")[0].split("/").pop().replace(/-/g, " ");
+      }
+    }
+    const loadedCombined = `${loadedTitle} ${slugText}`.trim();
     const qTokens = new Set(tokenize(queuedTitle));
-    const lTokens = tokenize(loadedTitle);
+    const lTokens = tokenize(loadedCombined);
     if (qTokens.size === 0 || lTokens.length === 0) return true;
     const qModelIds = extractModelTokens(queuedTitle);
-    const lLower = loadedTitle.toLowerCase();
+    const lLower = loadedCombined.toLowerCase();
     if (qModelIds.length > 0 && !qModelIds.every((m) => lLower.includes(m))) {
       return false;
     }
-    // Check numeric/model tokens specifically: e.g. 2mm vs 1.5mm or 10 vs 20
+    // Check numeric/model tokens specifically: e.g. 2mm vs 1.5mm or 10 vs 20,
+    // while allowing LT vs EN differences when the exact model number/slug matches (e.g. C 26 OE vs C26 OE).
     const qModels = [...qTokens].filter((t) => /\d/.test(t));
     const lSet = new Set(lTokens);
     const overlap = lTokens.filter((t) => qTokens.has(t));
     if (overlap.length === 0) return false;
-    if (qModels.length > 0 && !qModels.some((m) => lSet.has(m))) return false;
+    if (
+      qModels.length > 0 &&
+      !qModels.some((m) => {
+        if (lSet.has(m)) return true;
+        const escaped = m.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        return new RegExp(`(?<!\\d)${escaped}(?!\\d)`).test(lLower);
+      })
+    ) {
+      return false;
+    }
     return true;
   }
 

@@ -154,3 +154,30 @@ test("buildQueue with imagesOnly=true includes complete products not yet in prog
   const q = lib.buildQueue(api, [], prog, 0, false, [], true);
   assert.deepEqual(q.map((x) => x.id), [11]);
 });
+
+test("hasTitleTokenOverlap accepts LT queued vs EN loaded same-model titles and blocks different models", () => {
+  assert.equal(
+    lib.hasTitleTokenOverlap(
+      "Hertz C 26 OE automobilinis aukštų dažnių garsiakalbis",
+      "Hertz Cento C26 OE 26mm Tweeter",
+      "https://www.audiovideo.lt/gamintojai/hertz/hertz-c-26-oe-automobilinis-garsiakalbis"
+    ),
+    true
+  );
+  assert.equal(
+    lib.hasTitleTokenOverlap(
+      "Hertz Dieci DCX 160.3 automobilinis koaksialinis garsiakalbis",
+      "Hertz Dieci DCX160.3 6.5 inch 2-Way Coaxial Car Speakers",
+      "https://www.audiovideo.lt/gamintojai/hertz/hertz-dcx-160-3-automobilinis-koaksialinis-garsiakalbis"
+    ),
+    true
+  );
+  assert.equal(
+    lib.hasTitleTokenOverlap(
+      "Hertz UNO X 130 garsiakalbiai automobiliui koaksialiniai",
+      "Hertz UNO K 165 Component Speakers",
+      "https://www.audiovideo.lt/gamintojai/hertz/hertz-uno-k-165-garsiakalbiai-automobiliui-komponentiniai"
+    ),
+    false
+  );
+});

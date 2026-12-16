@@ -389,7 +389,7 @@ async function runQueueLoop(queue, apiKey, limit) {
 
     // Title-mismatch guard (skip ID 5 which is known store-swapped boom-20l slug)
     const loadedTitle = AudiovideoLib.extractTitleFromHtml(html);
-    if (qItem.id !== 5 && !AudiovideoLib.hasTitleTokenOverlap(qItem.title, loadedTitle)) {
+    if (qItem.id !== 5 && !AudiovideoLib.hasTitleTokenOverlap(qItem.title, loadedTitle, effectiveUrl)) {
       completedAttempts++;
       await recordProgress(
         url,
