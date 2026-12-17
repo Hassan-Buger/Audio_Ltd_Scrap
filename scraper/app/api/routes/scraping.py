@@ -352,7 +352,10 @@ def snapshot_and_scrape(
                 )
 
             prod, is_new = ProductRepository.upsert_product(
-                db, prod_create, target_product_id=payload.product_id
+                db,
+                prod_create,
+                target_product_id=payload.product_id,
+                force_refresh=payload.force_refresh,
             )
             db.commit()
             db.refresh(prod)

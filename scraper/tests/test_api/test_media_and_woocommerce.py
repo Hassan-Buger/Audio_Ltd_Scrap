@@ -322,3 +322,55 @@ def test_extract_sku_ignores_pvm_vat_code_and_clears_bogus_sku(client, auth_head
     )
     assert r2.status_code == 200
     assert r2.json()["data"]["product"]["sku"] == "BH-SP25HT"
+
+
+def test_force_refresh_replaces_longer_wrong_description_and_stale_specs(client, auth_headers):
+    """When force_refresh=True with product_id, a shorter real description and new specs replace wrong earlier ones."""
+    wrong_html = """<!DOCTYPE html><html><body>
+      <div class="product-view">
+        <h1>Silent Coat Noise Isolator 4</h1>
+        <span class="price">5,55 €</span>
+        <div class="std">
+          <p>Noise Protection PROFI Vibrofiltr 2mm very long wrong description that is much longer than the real product description and includes unrelated details about another mat.</p>
+        </div>
+        <table id="product-attribute-specs-table" class="data-table attribute-specs">
+          <tr><th>Gamintojas</th><td>Vibrofiltr</td></tr>
+          <tr><th>Wrong Spec</th><td>999 mm</td></tr>
+        </table>
+      </div>
+    </body></html>"""
+    r1 = client.post(
+        "/api/v1/scraping/snapshot-and-scrape",
+        json={"url": "https://www.audiovideo.lt/silent-coat-noise-isolator-4", "html_content": wrong_html, "force_refresh": True},
+        headers=auth_headers,
+    )
+    assert r1.status_code == 200
+    pid = r1.json()["data"]["product"]["id"]
+
+    real_html = """<!DOCTYPE html><html><body>
+      <div class="product-view">
+        <h1>Silent Coat Noise Isolator 4</h1>
+        <span class="price">5,55 €</span>
+        <div class="std"><p>Silent Coat Noise Isolator 4 - 4 mm sheet.</p></div>
+        <table id="product-attribute-specs-table" class="data-table attribute-specs">
+          <tr><th>Gamintojas</th><td>Silent Coat</td></tr>
+          <tr><th>Storis</th><td>4 mm</td></tr>
+        </table>
+      </div>
+    </body></html>"""
+    r2 = client.post(
+        "/api/v1/scraping/snapshot-and-scrape",
+        json={
+            "url": "https://www.audiovideo.lt/silent-coat-noise-isolator-4",
+            "html_content": real_html,
+            "product_id": pid,
+            "force_refresh": True,
+        },
+        headers=auth_headers,
+    )
+    assert r2.status_code == 200
+    prod = r2.json()["data"]["product"]
+    assert "Silent Coat Noise Isolator 4" in prod["description"]
+    assert "Vibrofiltr" not in prod["description"]
+    spec_map = {s["label"]: s["value"] for s in prod["specifications"]}
+    assert spec_map == {"Gamintojas": "Silent Coat", "Storis": "4 mm"}

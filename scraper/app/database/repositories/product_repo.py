@@ -131,7 +131,8 @@ class ProductRepository:
     def upsert_product(
         db: Session,
         data: ProductCreate,
-        target_product_id: Optional[int] = None
+        target_product_id: Optional[int] = None,
+        force_refresh: bool = False,
     ) -> Tuple[Product, bool]:
         """
         Create or update a product record, managing relationships, specs, price history, and provenance.
@@ -184,7 +185,7 @@ class ProductRepository:
             if brand_name and not prod.brand_name:
                 prod.brand_name = brand_name
             if description:
-                if not prod.description or len(description) > len(prod.description or ""):
+                if force_refresh or not prod.description or len(description) > len(prod.description or ""):
                     prod.description = description
             if data.images:
                 existing_imgs = prod.images or []
@@ -301,21 +302,44 @@ class ProductRepository:
                 if cat:
                     cat.product_count_observed += 1
 
-        # Add/update specifications
+        # Add/update specifications (when force_refresh=True with incoming specs, replace stale specs)
         existing_specs = {s.label.lower(): s for s in prod.specifications}
+        incoming_specs = []
+        seen_spec_labels = set()
         for item in data.specifications:
             spec_label = ProductRepository._bound_str(item.label, 255)
             spec_value = item.value.replace("\x00", "") if item.value else ""
             if not spec_label or not spec_value:
                 continue
             lbl_lower = spec_label.lower()
-            if lbl_lower not in existing_specs:
+            if lbl_lower in seen_spec_labels:
+                continue
+            seen_spec_labels.add(lbl_lower)
+            incoming_specs.append((lbl_lower, spec_label, spec_value, item))
+
+        if force_refresh and incoming_specs:
+            for lbl_lower, existing_spec in list(existing_specs.items()):
+                if lbl_lower not in seen_spec_labels:
+                    db.delete(existing_spec)
+                    del existing_specs[lbl_lower]
+
+        for lbl_lower, spec_label, spec_value, item in incoming_specs:
+            bound_num = ProductRepository._bound_decimal(item.numeric_value, Decimal("100000000"))
+            bound_unit = ProductRepository._bound_str(item.unit, 50)
+            if lbl_lower in existing_specs:
+                if force_refresh:
+                    existing_spec = existing_specs[lbl_lower]
+                    existing_spec.label = spec_label
+                    existing_spec.value = spec_value
+                    existing_spec.numeric_value = bound_num
+                    existing_spec.unit = bound_unit
+            else:
                 spec = ProductSpecification(
                     product_id=prod.id,
                     label=spec_label,
                     value=spec_value,
-                    numeric_value=ProductRepository._bound_decimal(item.numeric_value, Decimal("100000000")),
-                    unit=ProductRepository._bound_str(item.unit, 50)
+                    numeric_value=bound_num,
+                    unit=bound_unit
                 )
                 db.add(spec)
                 existing_specs[lbl_lower] = spec
